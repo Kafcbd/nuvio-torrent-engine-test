@@ -40,7 +40,7 @@ jobs:
           curl --fail --location --silent --show-error \
             "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.2.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
             --output app/libs/lib-nuvio-engine-android-0.1.7.aar
-          test -s app/libs/lib-nuvio-engine-android-0.1.4.aar
+          test -s app/libs/lib-nuvio-engine-android-0.1.7.aar
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
