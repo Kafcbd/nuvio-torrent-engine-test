@@ -16,4 +16,6 @@ jobs:
           node-version: 22
       - run: node --check mobile/webtorrent-local-stream.mjs
       - run: node -e "JSON.parse(require('node:fs').readFileSync('mobile/manifest.json', 'utf8')); JSON.parse(require('node:fs').readFileSync('mobile/package.json', 'utf8'))"
+      - run: npm install --prefix mobile --ignore-scripts --no-audit --no-fund
+      - run: node --input-type=module -e "import WebTorrent from './mobile/node_modules/webtorrent/index.js'; console.log('WebTorrent import OK:', typeof WebTorrent)"
       - run: node --test mobile/engine/*.test.js
