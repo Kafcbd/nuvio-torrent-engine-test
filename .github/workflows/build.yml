@@ -2,6 +2,8 @@ name: Build Nuvio DEX plugin
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'dist/**'
   workflow_dispatch:
 permissions:
   contents: write
@@ -56,6 +58,17 @@ jobs:
               target.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
           print(f"Created {output} ({output.stat().st_size} bytes)")
           PY
+      - name: Publish DEX to raw GitHub
+        run: |
+          mkdir -p dist
+          cp nuvio-torrent-engine-test.cs3 dist/nuvio-torrent-engine-test.cs3
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/nuvio-torrent-engine-test.cs3
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: publish raw DEX artifact"
+            git push
+          fi
       - name: Publish latest test plugin
         uses: softprops/action-gh-release@v2
         with:
