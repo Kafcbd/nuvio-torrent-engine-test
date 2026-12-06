@@ -8,12 +8,42 @@ Add this manifest URL as a plugin repository:
 
 `https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/mobile/manifest.json`
 
-The manifest exposes two Android movie scrapers:
+The manifest exposes three Android movie scrapers:
 
-- **Nuvio Torrent Engine Test** — the existing public-torrent metadata/P2P smoke test.
-- **Nuvio Local HTTP Test** — a separate loopback playback test that returns `http://127.0.0.1:8765/test.mp4`.
+- **Nuvio Torrent Engine Test** — metadata parsing and Nuvio native P2P URL smoke test.
+- **Nuvio Local HTTP Test** — loopback playback test using a sample MP4.
+- **Nuvio WebTorrent Local Stream Test** — playback from a torrent managed by a separate WebTorrent process in Termux.
 
-The existing torrent test file and behavior are unchanged.
+## Termux WebTorrent local-stream prototype
+
+This is a proof-of-concept, not yet a DiabloTorrent integration. It accepts a local `.torrent` file, uses only the tracker URLs embedded in that file, and exposes the selected file through WebTorrent's HTTP streaming server.
+
+Privacy defaults are explicit: DHT, LSD, PEX, web seeds, UPnP and NAT-PMP are disabled; the torrent is forced into private mode. Tracker URLs are never printed because private announce URLs can contain passkeys. The servers bind only to `127.0.0.1`.
+
+Requirements: Node.js 20+ and npm in Termux.
+
+1. Install the runtime dependency from this directory:
+
+   ```sh
+   cd ~/storage/downloads
+   npm install --prefix nuvio-webtorrent-runtime webtorrent@3.0.21
+   ```
+
+   The command above only installs the dependency in a local directory; it does not install or modify Nuvio. For a clean setup, download this repository's `mobile/package.json` and `mobile/webtorrent-local-stream.mjs` into one directory, then run `npm install` there.
+
+2. Start the engine with a local torrent file and its video file index:
+
+   ```sh
+   node webtorrent-local-stream.mjs /path/to/test.torrent 0
+   ```
+
+   The engine exposes its status at `http://127.0.0.1:8765/current` and the video stream on `http://127.0.0.1:8766`. Keep Termux running during playback.
+
+3. In Nuvio, refresh the plugin repository, enable **Nuvio WebTorrent Local Stream Test**, then select its source. The plugin reads the current stream URL from the local daemon.
+
+The plugin-to-daemon localhost fetch is a separate compatibility check; the earlier successful playback test proved the Nuvio player's localhost HTTP access, not yet the QuickJS plugin fetch bridge.
+
+Do not use this prototype with a private tracker until its client whitelist/rules have been checked. The private-mode settings prevent DHT/PEX/LSD and public web-seed discovery, but cannot establish whether the tracker permits WebTorrent as a client. Never put tracker passwords, passkeys, or cookies in the repository.
 
 ## Local HTTP playback test (Termux)
 
@@ -46,18 +76,10 @@ Requirements: Node.js 18 or newer in Termux. The server uses only built-in Node.
 
 Stop the server with `Ctrl+C`. If the sample download fails, the server exits with an error and does not start.
 
-## What a successful test proves
+## What a successful local HTTP test proves
 
-A successful playback confirms that the installed Nuvio player can fetch and play an HTTP video from a loopback service running in Termux on the same phone. It also confirms that the test server's byte-range responses work in the actual player path.
+A successful playback confirms that the installed Nuvio player can fetch and play an HTTP video from a loopback service running in Termux on the same phone. It does not prove that the plugin runtime can fetch loopback URLs or that a torrent engine is compatible with DiabloTorrent.
 
-It does **not** prove that a torrent client is compatible with DiabloTorrent, that private-tracker rules permit a particular client, or that a torrent engine can expose an in-progress file safely. Those remain separate checks.
+## Existing torrent metadata smoke test
 
-## Existing torrent-engine smoke test
-
-1. Nuvio invokes `module.exports.getStreams(tmdbId, mediaType, season, episode)`.
-2. The plugin creates and logs a `NuvioTorrentEngine` class instance.
-3. It downloads the public Big Buck Bunny sample `.torrent` from WebTorrent.
-4. It parses the bencoded metadata, computes the v1 SHA-1 info-hash over the exact original `info` dictionary bytes, and chooses the video file.
-5. It returns a stream result with `infoHash` and `torrent://<hash>/<file-index>`.
-
-This is an integration smoke test, not the finished DiabloTorrent adapter. Never commit tracker credentials or cookies.
+The existing `diablotorrent-test.js` remains unchanged. It fetches a public sample `.torrent`, parses its bencoded metadata, computes the v1 SHA-1 info-hash over the exact original `info` dictionary bytes, selects a video file, and returns a `torrent://<hash>/<file-index>` URL. It does not download torrent payload data itself.
