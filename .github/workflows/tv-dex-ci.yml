@@ -11,7 +11,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: nuvio-tv-dex-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test-and-build:
@@ -43,3 +47,63 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Compile the DEX plugin
         run: gradle --no-daemon :app:assembleRelease
+      - name: Package and validate TV .cs3
+        run: |
+          python3 - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          apk = Path("app/build/outputs/apk/release/app-release-unsigned.apk")
+          output = Path("dist/tv/nuvio-torrent-engine-test.cs3")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(apk) as source:
+              dex = source.read("classes.dex")
+
+          manifest = {
+              "name": "Nuvio TV Native Engine Test",
+              "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
+              "version": 1,
+              "requiresResources": False
+          }
+          with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
+              target.writestr("classes.dex", dex)
+              target.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
+
+          with zipfile.ZipFile(output) as package:
+              assert set(package.namelist()) == {"classes.dex", "manifest.json"}, package.namelist()
+              assert package.testzip() is None, "Corrupt .cs3 archive"
+              parsed = json.loads(package.read("manifest.json"))
+              assert parsed["pluginClassName"] == "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin"
+              assert len(package.read("classes.dex")) > 0
+
+          print(f"Validated {output} ({output.stat().st_size} bytes)")
+          PY
+      - name: Publish TV test DEX to feature branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/tv/nuvio-torrent-engine-test.cs3
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(tv): publish native engine test DEX"
+            git push origin HEAD:feature/diablotorrent-mobile-plugin
+          fi
+      - name: Verify published TV test DEX
+        run: |
+          set -euo pipefail
+          url="https://raw.githubusercontent.com/${{ github.repository }}/feature/diablotorrent-mobile-plugin/dist/tv/nuvio-torrent-engine-test.cs3"
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --location --silent --show-error "$url" --output downloaded.cs3; then
+              break
+            fi
+            sleep 3
+          done
+          test -s downloaded.cs3
+          cmp --silent dist/tv/nuvio-torrent-engine-test.cs3 downloaded.cs3
+          echo "Published TV DEX matches the validated build."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-tv-native-engine-test
+          path: dist/tv/nuvio-torrent-engine-test.cs3
+          if-no-files-found: error
+          retention-days: 14
