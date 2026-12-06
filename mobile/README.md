@@ -1,35 +1,27 @@
-# DiabloTorrent → Nuvio Mobile
+# Nuvio Mobile torrent engine smoke test
 
-This folder is the **mobile JavaScript-plugin implementation track**. It is separate from the legacy Cloudstream `.cs3` loader test in the repository root.
+This is the minimal integration test for **Nuvio Mobile 1.1.0-beta.5**. It is separate from the legacy Cloudstream `.cs3` experiment in the repository root.
 
-## Target contract
+## Install into Nuvio Mobile
 
-Target app: **Nuvio Mobile 1.1.0-beta.5**.
+Add this manifest URL as a plugin repository:
 
-Nuvio Mobile already owns the torrent transport and local HTTP playback. A scraper result must carry both:
+`https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/mobile/manifest.json`
 
-- `infoHash`: the v1 BitTorrent info-hash;
-- `url`: `torrent://<40-hex-info-hash>/<file-index>`.
+The manifest exposes one Android movie scraper. Its JavaScript file is fetched from the same directory.
 
-The mobile app's `StreamItem` parser recognizes this URI and derives both the P2P hash and file index. The scraper does not bundle a second torrent client or attempt to play a magnet URL as ordinary HTTP media.
+## What the smoke test does
 
-## Torrent metadata core
+1. Nuvio invokes the scraper's CommonJS `module.exports.getStreams(tmdbId, mediaType, season, episode)`.
+2. The plugin creates and logs a `NuvioTorrentEngine` class instance.
+3. It downloads the public Big Buck Bunny sample `.torrent` from WebTorrent.
+4. It parses the bencoded metadata, computes the v1 SHA-1 info-hash over the exact original `info` dictionary bytes, and chooses the video file.
+5. It returns a stream result with both `infoHash` and `torrent://<hash>/<file-index>`. Nuvio Mobile recognizes that URI and routes it to its native P2P engine.
 
-`engine/torrent-core.js` contains the first implementation unit:
+The public sample is listed by WebTorrent at https://webtorrent.io/free-torrents
 
-- bounded, strict bencode parsing from binary torrent bytes;
-- exact extraction of the original top-level `info` byte range;
-- SHA-1 info-hash calculation over those exact bytes;
-- single-file and multi-file torrent file enumeration;
-- conservative video-file selection, including SxxEyy episode matching;
-- Nuvio's `torrent://hash/index` playback URI builder.
+## Scope and limits
 
-It deliberately refuses to select an arbitrary file when a torrent contains multiple video files and no reliable episode/title match exists.
+This is an integration smoke test, **not the finished DiabloTorrent adapter**. It tests plugin loading, logging, binary HTTP fetch, torrent metadata parsing, and returning a Nuvio P2P stream. Actual playback still depends on the native engine finding peers/web seeds and the Nuvio app having P2P enabled.
 
-## DiabloTorrent site adapter status
-
-The tracker redirects anonymous visitors to its login page. The authenticated search form, result markup, and torrent-download URL still need to be verified against a real logged-in session before the site adapter can be considered functional. Do not commit account passwords, cookies, passkeys, or tracker passkeys to this repository.
-
-## Validation
-
-The core is written as plain JavaScript and can be loaded by Node.js tests as well as bundled into the Nuvio QuickJS plugin. The mobile plugin manifest and the tracker-specific adapter will be added after the authenticated DiabloTorrent search/download flow is verified.
+Tracker login, search, result parsing, and private-torrent download will be added only after this minimal path is verified in the mobile app. Never commit tracker credentials or cookies.
