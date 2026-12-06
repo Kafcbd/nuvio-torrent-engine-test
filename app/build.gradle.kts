@@ -32,5 +32,6 @@ dependencies {
     compileOnly(project(":host-api-stubs"))
     compileOnly(files("libs/lib-nuvio-engine-android-0.1.4.aar"))
 
+    testImplementation(kotlin("stdlib"))
     testImplementation("junit:junit:4.13.2")
 }
