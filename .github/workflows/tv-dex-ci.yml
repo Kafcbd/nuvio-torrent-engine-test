@@ -81,12 +81,19 @@ jobs:
           PY
       - name: Publish TV test DEX to feature branch
         run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/nuvio-torrent-engine-test.cs3"
+          cp dist/tv/nuvio-torrent-engine-test.cs3 "$artifact"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin feature/diablotorrent-mobile-plugin
+          git checkout -B feature/diablotorrent-mobile-plugin origin/feature/diablotorrent-mobile-plugin
+          mkdir -p dist/tv
+          cp "$artifact" dist/tv/nuvio-torrent-engine-test.cs3
           git add dist/tv/nuvio-torrent-engine-test.cs3
           if ! git diff --cached --quiet; then
             git commit -m "chore(tv): publish native engine test DEX"
-            git push origin HEAD:feature/diablotorrent-mobile-plugin
+            git push origin feature/diablotorrent-mobile-plugin
           fi
       - name: Verify published TV test DEX
         run: |
