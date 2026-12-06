@@ -6,5 +6,8 @@
   },
   "dependencies": {
     "webtorrent": "3.0.21"
+  },
+  "overrides": {
+    "node-datachannel": "0.33.7"
   }
 }
