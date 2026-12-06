@@ -12,7 +12,7 @@
     "tvTypes": [
       "Movie"
     ],
-    "url": "https://github.com/Kafcbd/nuvio-torrent-engine-test/releases/download/v0.1.17/nuvio-torrent-engine-test.cs3",
+    "url": "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/main/dist/nuvio-torrent-engine-test.cs3",
     "repositoryUrl": "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/main/repo.json"
   }
 ]
