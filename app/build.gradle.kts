@@ -24,5 +24,6 @@ dependencies {
     compileOnly(kotlin("stdlib"))
     compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     compileOnly("com.github.recloudstream.cloudstream:library:v4.7.0")
+    compileOnly(project(":host-api-stubs"))
     compileOnly(files("libs/lib-nuvio-engine-android-0.1.7.aar"))
 }
