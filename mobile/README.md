@@ -22,14 +22,17 @@ Privacy defaults are explicit: DHT, LSD, PEX, web seeds, UPnP and NAT-PMP are di
 
 Requirements: Node.js 20+ and npm in Termux.
 
-1. Install the runtime dependency from this directory:
+1. Create a working folder and download the two runtime files:
 
    ```sh
-   cd ~/storage/downloads
-   npm install --prefix nuvio-webtorrent-runtime webtorrent@3.0.21
+   mkdir -p ~/nuvio-webtorrent
+   cd ~/nuvio-webtorrent
+   curl -L --fail -o package.json https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/mobile/package.json
+   curl -L --fail -o webtorrent-local-stream.mjs https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/mobile/webtorrent-local-stream.mjs
+   npm install
    ```
 
-   The command above only installs the dependency in a local directory; it does not install or modify Nuvio. For a clean setup, download this repository's `mobile/package.json` and `mobile/webtorrent-local-stream.mjs` into one directory, then run `npm install` there.
+   This installs WebTorrent into the Termux working folder only. It does not install or modify Nuvio.
 
 2. Start the engine with a local torrent file and its video file index:
 
