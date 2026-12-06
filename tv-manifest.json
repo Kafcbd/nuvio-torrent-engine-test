@@ -2,12 +2,12 @@
   {
     "name": "DiabloTorrent — Nuvio TV",
     "internalName": "DiabloTorrentNuvioTV",
-    "description": "Searches DiabloTorrent and streams verified private torrents through Nuvio's built-in native engine. No tracker login is required on the TV.",
-    "version": 4,
+    "description": "Searches DiabloTorrent and streams verified private movie and series torrents through Nuvio's built-in native engine. Supports episode selection and filters out video files above 1080p.",
+    "version": 5,
     "apiVersion": 1,
     "status": 1,
     "authors": ["Kafcbd"],
-    "tvTypes": ["Movie"],
+    "tvTypes": ["Movie", "TvSeries"],
     "url": "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/dist/tv/nuvio-torrent-engine-test.cs3",
     "repositoryUrl": "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/tv-repo.json"
   }
