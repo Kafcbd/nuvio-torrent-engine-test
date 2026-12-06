@@ -39,3 +39,16 @@ The engine instance is intentionally retained for the app process lifetime becau
 ## Security
 
 No tracker credentials, cookies, passkeys, or user data belong in this repository.
+
+
+## TV native-engine proof of concept
+
+The TV DEX build is kept separate from the mobile JavaScript plugin. Its repository entry point is:
+
+```
+https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/tv-repo.json
+```
+
+Install **Nuvio TV Native Engine Test** in Nuvio TV, search for **Nuvio engine test**, and play the Big Buck Bunny sample. This checks that the TV DEX can resolve the host-provided Nuvio Engine classes, create its own engine instance, and return a playable loopback stream without modifying the Nuvio APK.
+
+This is still a public-sample proof of concept. It does not log in to DiabloTorrent, contact its tracker, or use private account credentials. The TV torrent preflight parser is separately unit-tested and rejects torrents without `private=1` or with multiple distinct tracker URLs.
