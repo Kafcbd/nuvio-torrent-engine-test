@@ -53,8 +53,7 @@ private object EngineHolder {
                 torrentProfile = NuvioTorrentProfile.Balanced,
                 listenPort = 0,
                 uploadMode = NuvioUploadMode.Disabled,
-                streamInactivityTimeoutMilliseconds = 600_000,
-                warmTorrentTimeoutMilliseconds = 120_000
+                streamInactivityTimeoutMilliseconds = 600_000
             ),
             Dispatchers.IO
         )
