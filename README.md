@@ -41,14 +41,24 @@ The engine instance is intentionally retained for the app process lifetime becau
 No tracker credentials, cookies, passkeys, or user data belong in this repository.
 
 
-## TV native-engine proof of concept
+## DiabloTorrent for Nuvio TV
 
-The TV DEX build is kept separate from the mobile JavaScript plugin. Its repository entry point is:
+The TV DEX provider searches the user's DiabloTorrent account through a separate Vercel API and streams the original private `.torrent` bytes through Nuvio's built-in native engine. The TV does not need the tracker username or password.
+
+Install the external repository in Nuvio TV using:
 
 ```
 https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/tv-repo.json
 ```
 
-Install **Nuvio TV Native Engine Test** in Nuvio TV, search for **Nuvio engine test**, and play the Big Buck Bunny sample. This checks that the TV DEX can resolve the host-provided Nuvio Engine classes, create its own engine instance, and return a playable loopback stream without modifying the Nuvio APK.
+Refresh the repository, install **DiabloTorrent — Nuvio TV**, then search for a movie title. The provider downloads only the small torrent metadata file through the API; video payload data is exchanged directly by the Nuvio native engine with the torrent swarm.
 
-This is still a public-sample proof of concept. It does not log in to DiabloTorrent, contact its tracker, or use private account credentials. The TV torrent preflight parser is separately unit-tested and rejects torrents without `private=1` or with multiple distinct tracker URLs.
+Safety checks before playback:
+- The original torrent must contain `private=1`.
+- Its announce metadata must contain exactly one distinct tracker URL, hosted on `diablotorrent.net` or a subdomain.
+- The original torrent bytes are passed unchanged to Nuvio Engine; magnets and public trackers are not added.
+- Engine uploads are disabled.
+
+The DiabloTorrent username and password remain in Vercel environment variables. The API client token is embedded in the external plugin package, so it is extractable by someone who obtains the package; the API applies per-IP rate limiting, and the tracker password itself is never sent to the TV or committed to this repository. Rotate the API token if the package is redistributed beyond its intended use.
+
+The current provider supports movie searches. TV episode selection from season-pack torrents is not yet implemented.
