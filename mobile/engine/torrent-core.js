@@ -33,7 +33,7 @@
     var infoStart = -1;
     var infoEnd = -1;
 
-    function parse() {
+    function parse(depth) {
       if (pos >= bytes.length) throw new Error("Unexpected end of bencoded torrent");
       var token = bytes[pos];
 
@@ -69,7 +69,7 @@
       if (token === 108) {
         pos++;
         var list = [];
-        while (pos < bytes.length && bytes[pos] !== 101) list.push(parse());
+        while (pos < bytes.length && bytes[pos] !== 101) list.push(parse(depth + 1));
         if (pos >= bytes.length) throw new Error("Unterminated bencoded list");
         pos++;
         return list;
@@ -79,12 +79,12 @@
         pos++;
         var dict = Object.create(null);
         while (pos < bytes.length && bytes[pos] !== 101) {
-          var keyBytes = parse();
+          var keyBytes = parse(depth + 1);
           if (!(keyBytes instanceof Uint8Array)) throw new Error("Bencoded dictionary key is not a byte-string");
           var key = utf8(keyBytes);
           var valueStart = pos;
-          var value = parse();
-          if (key === "info") {
+          var value = parse(depth + 1);
+          if (depth === 0 && key === "info") {
             if (infoStart !== -1) throw new Error("Torrent contains duplicate top-level info dictionaries");
             infoStart = valueStart;
             infoEnd = pos;
@@ -99,9 +99,9 @@
       throw new Error("Invalid bencode token at byte " + pos);
     }
 
-    var value = parse();
+    var value = parse(0);
     if (pos !== bytes.length) throw new Error("Unexpected trailing bytes after torrent metadata");
-    if (!value || Array.isArray(value) || typeof value !== "object" || infoStart < 0 || infoEnd <= infoStart) {
+    if (!value || Array.isArray(value) || typeof value !== "object" || !value.info || Array.isArray(value.info) || value.info instanceof Uint8Array || typeof value.info !== "object" || infoStart < 0 || infoEnd <= infoStart) {
       throw new Error("Torrent has no valid top-level info dictionary");
     }
     return {
