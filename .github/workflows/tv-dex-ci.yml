@@ -34,12 +34,12 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
-      - name: Download pinned Nuvio beta.5 engine AAR
+      - name: Download the exact Nuvio 1.2.0-beta.5 engine AAR
         run: |
           mkdir -p app/libs
           curl --fail --location --silent --show-error \
-            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.4.aar" \
-            --output app/libs/lib-nuvio-engine-android-0.1.4.aar
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.2.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.7.aar
           test -s app/libs/lib-nuvio-engine-android-0.1.4.aar
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -64,7 +64,7 @@ jobs:
           manifest = {
               "name": "Nuvio TV Native Engine Test",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
-              "version": 2,
+              "version": 3,
               "requiresResources": False
           }
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
