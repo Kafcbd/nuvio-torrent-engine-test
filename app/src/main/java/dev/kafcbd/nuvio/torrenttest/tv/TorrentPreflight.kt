@@ -6,22 +6,22 @@ import java.security.MessageDigest
 
 /**
  * Strict, non-mutating preflight for private .torrent metadata.
- *
- * This deliberately does not add a torrent to NuvioEngine. It proves that the original
- * bencoded metadata is private and has exactly one distinct tracker URL before the
- * engine integration is allowed to proceed.
+ * Also exposes the v1 file list so TV episodes can be mapped to exact torrent files.
  */
 internal object TorrentPreflight {
     private const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
     private const val MAX_DEPTH = 64
     private const val MAX_NODES = 250_000
 
+    data class TorrentFile(val index: Int, val path: String, val size: Long)
+
     data class Result(
         val infoHash: String,
         val privateTorrent: Boolean,
         val announceUrl: String,
         val trackerUrls: List<String>,
-        val infoBytes: ByteArray
+        val infoBytes: ByteArray,
+        val files: List<TorrentFile>
     )
 
     fun inspect(bytes: ByteArray): Result {
@@ -31,12 +31,10 @@ internal object TorrentPreflight {
         val parser = Parser(bytes)
         val root = parser.parseDocument() as? Dict
             ?: throw IllegalArgumentException("Torrent root must be a bencoded dictionary")
-
         val infoNode = root.values["info"] as? Dict
             ?: throw IllegalArgumentException("Torrent is missing its info dictionary")
-        val info = infoNode
 
-        val privateValue = info.values["private"] as? IntValue
+        val privateValue = infoNode.values["private"] as? IntValue
         require(privateValue?.value == 1L) {
             "Rejected: torrent does not explicitly declare private=1"
         }
@@ -64,10 +62,12 @@ internal object TorrentPreflight {
                 }
             }
         }
-
         require(urls.size == 1) {
             "Rejected: private torrent contains multiple distinct tracker URLs"
         }
+
+        val files = readFiles(infoNode)
+        require(files.isNotEmpty()) { "Torrent contains no files" }
 
         val infoBytes = bytes.copyOfRange(infoNode.start, infoNode.end)
         val hash = MessageDigest.getInstance("SHA-1").digest(infoBytes)
@@ -78,8 +78,42 @@ internal object TorrentPreflight {
             privateTorrent = true,
             announceUrl = announceUrl,
             trackerUrls = urls.toList(),
-            infoBytes = infoBytes
+            infoBytes = infoBytes,
+            files = files
         )
+    }
+
+    private fun readFiles(info: Dict): List<TorrentFile> {
+        val multi = info.values["files"] as? ListValue
+        if (multi != null) {
+            return multi.values.mapIndexed { index, node ->
+                val entry = node as? Dict ?: throw IllegalArgumentException("Invalid torrent file entry")
+                val length = (entry.values["length"] as? IntValue)?.value
+                    ?: throw IllegalArgumentException("Torrent file is missing its length")
+                require(length >= 0) { "Torrent file has a negative length" }
+                val pathList = entry.values["path"] as? ListValue
+                    ?: throw IllegalArgumentException("Torrent file is missing its path")
+                val parts = pathList.values.map { part ->
+                    val raw = part as? BytesValue ?: throw IllegalArgumentException("Invalid torrent path component")
+                    decodeUtf8(raw.value, "torrent path")
+                }
+                require(parts.isNotEmpty() && parts.all { it != "." && it != ".." && !it.contains('/') && !it.contains('\\') }) {
+                    "Torrent contains an unsafe file path"
+                }
+                TorrentFile(index, parts.joinToString("/"), length)
+            }
+        }
+
+        val length = (info.values["length"] as? IntValue)?.value
+            ?: throw IllegalArgumentException("Torrent is missing its file list")
+        require(length >= 0) { "Torrent file has a negative length" }
+        val name = info.values["name"] as? BytesValue
+            ?: throw IllegalArgumentException("Single-file torrent is missing its name")
+        val fileName = decodeUtf8(name.value, "torrent file name")
+        require(fileName != "." && fileName != ".." && !fileName.contains('/') && !fileName.contains('\\')) {
+            "Torrent contains an unsafe file name"
+        }
+        return listOf(TorrentFile(0, fileName, length))
     }
 
     private fun decodeUtf8(bytes: ByteArray, field: String): String =
