@@ -3,7 +3,7 @@
     "name": "Nuvio TV Native Engine Test",
     "internalName": "NuvioTvNativeEngineTest",
     "description": "TV-only proof of concept: external DEX plugin creates a separate Nuvio native engine instance and streams a public-domain sample torrent.",
-    "version": 2,
+    "version": 3,
     "apiVersion": 1,
     "status": 1,
     "authors": ["Kafcbd"],
