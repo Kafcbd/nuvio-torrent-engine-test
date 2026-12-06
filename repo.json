@@ -1,6 +1,14 @@
-{
-  "name": "Kafcbd Nuvio Torrent Engine Test",
-  "description": "A public-torrent smoke test for the Nuvio native torrent engine through an external DEX plugin.",
-  "manifestVersion": 1,
-  "pluginLists": ["plugins.json"]
-}
+[
+  {
+    "name": "Nuvio Torrent Engine Test",
+    "internalName": "NuvioTorrentEngineTest",
+    "description": "Tests external DEX loading, access to Nuvio's bundled native engine, torrent metadata and loopback HTTP playback using a public-domain sample torrent.",
+    "version": 1,
+    "apiVersion": 1,
+    "status": 1,
+    "authors": ["Kafcbd"],
+    "tvTypes": ["Movie"],
+    "url": "https://github.com/Kafcbd/nuvio-torrent-engine-test/releases/latest/download/nuvio-torrent-engine-test.cs3",
+    "repositoryUrl": "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/main/repo.json"
+  }
+]
