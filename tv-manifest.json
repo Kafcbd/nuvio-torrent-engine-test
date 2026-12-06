@@ -1,9 +1,9 @@
 [
   {
-    "name": "Nuvio TV Native Engine Test",
-    "internalName": "NuvioTvNativeEngineTest",
-    "description": "TV-only proof of concept: external DEX plugin creates a separate Nuvio native engine instance and streams a public-domain sample torrent.",
-    "version": 3,
+    "name": "DiabloTorrent — Nuvio TV",
+    "internalName": "DiabloTorrentNuvioTV",
+    "description": "Searches DiabloTorrent and streams verified private torrents through Nuvio's built-in native engine. No tracker login is required on the TV.",
+    "version": 4,
     "apiVersion": 1,
     "status": 1,
     "authors": ["Kafcbd"],
