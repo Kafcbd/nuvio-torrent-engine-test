@@ -1,52 +1,66 @@
 name: Build Nuvio DEX plugin
+
 on:
   push:
     branches: [main]
     paths-ignore:
       - 'dist/**'
   workflow_dispatch:
+
 permissions:
   contents: write
+
 concurrency:
   group: nuvio-torrent-engine-plugin-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
+
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+
       - name: Install Android compile SDK
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
-      - name: Download exact Nuvio engine compile-time AAR
+
+      - name: Download Nuvio 1.1.0-beta.5 engine AAR
         run: |
           mkdir -p app/libs
           curl --fail --location --silent --show-error \
-            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/dev/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
-            --output app/libs/lib-nuvio-engine-android-0.1.7.aar
-          test -s app/libs/lib-nuvio-engine-android-0.1.7.aar
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.4.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.4.aar
+          test -s app/libs/lib-nuvio-engine-android-0.1.4.aar
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Assemble plugin
+
+      - name: Assemble plugin against the pinned host API
         run: gradle --no-daemon :app:assembleRelease
-      - name: Package .cs3
+
+      - name: Package and validate .cs3
         run: |
           python3 - <<'PY'
-          import json, zipfile
+          import json
+          import zipfile
           from pathlib import Path
+
           apk = Path("app/build/outputs/apk/release/app-release-unsigned.apk")
           output = Path("nuvio-torrent-engine-test.cs3")
           with zipfile.ZipFile(apk) as source:
               dex = source.read("classes.dex")
+
           manifest = {
               "name": "Nuvio Torrent Engine Test",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
@@ -56,8 +70,17 @@ jobs:
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
               target.writestr("classes.dex", dex)
               target.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
-          print(f"Created {output} ({output.stat().st_size} bytes)")
+
+          with zipfile.ZipFile(output) as package:
+              assert set(package.namelist()) == {"classes.dex", "manifest.json"}, package.namelist()
+              package.testzip() is None or (_ for _ in ()).throw(RuntimeError("Corrupt .cs3 archive"))
+              parsed = json.loads(package.read("manifest.json"))
+              assert parsed["pluginClassName"] == "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin"
+              assert len(package.read("classes.dex")) > 0
+
+          print(f"Validated {output} ({output.stat().st_size} bytes)")
           PY
+
       - name: Publish DEX to raw GitHub
         run: |
           mkdir -p dist
@@ -69,6 +92,7 @@ jobs:
             git commit -m "chore: publish raw DEX artifact"
             git push
           fi
+
       - name: Publish latest test plugin
         uses: softprops/action-gh-release@v2
         with:
