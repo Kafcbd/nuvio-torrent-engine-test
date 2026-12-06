@@ -1,0 +1,6 @@
+{
+  "name": "Kafcbd Nuvio Torrent Engine Test",
+  "description": "A public-torrent smoke test for the Nuvio native torrent engine through an external DEX plugin.",
+  "manifestVersion": 1,
+  "pluginLists": ["plugins.json"]
+}
