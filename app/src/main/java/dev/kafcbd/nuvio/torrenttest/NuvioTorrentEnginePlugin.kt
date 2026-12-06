@@ -72,7 +72,7 @@ private object EngineHolder {
                 cacheDirectory = cacheDir,
                 memoryCacheCapacityBytes = 16L * 1024L * 1024L,
                 diskCacheCapacityBytes = 512L * 1024L * 1024L,
-                torrentProfile = NuvioTorrentProfile.Balanced,
+                torrentProfile = NuvioTorrentProfile.Fast,
                 storageMode = NuvioStorageMode.Disk,
                 memoryStorageCapacityBytes = 256L * 1024L * 1024L,
                 listenPort = 0,
