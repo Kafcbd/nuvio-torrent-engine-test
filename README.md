@@ -51,7 +51,7 @@ Install the external repository in Nuvio TV using:
 https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/tv-repo.json
 ```
 
-Refresh the repository, install **DiabloTorrent — Nuvio TV**, then search for a movie title. The provider downloads only the small torrent metadata file through the API; video payload data is exchanged directly by the Nuvio native engine with the torrent swarm.
+Refresh the repository, install **DiabloTorrent — Nuvio TV**, then search for a movie or series title. The provider downloads only the small torrent metadata file through the API; video payload data is exchanged directly by the Nuvio native engine with the torrent swarm.
 
 Safety checks before playback:
 - The original torrent must contain `private=1`.
@@ -61,4 +61,4 @@ Safety checks before playback:
 
 The DiabloTorrent username and password remain in Vercel environment variables. The API client token is embedded in the external plugin package, so it is extractable by someone who obtains the package; the API applies per-IP rate limiting, and the tracker password itself is never sent to the TV or committed to this repository. Rotate the API token if the package is redistributed beyond its intended use.
 
-The current provider supports movie searches. TV episode selection from season-pack torrents is not yet implemented.
+The provider supports movie and TV-series search. For recognized series releases (for example S01E02, S01 season packs, or 1x02), opening the result reads the torrent's file list and exposes matching video files as selectable episodes. Each selected episode is mapped back to its exact file inside the original private torrent. Video files and releases explicitly marked above 1080p (1440p, 2160p/4K, 8K/UHD) are excluded; 1080p and lower remain eligible. Quality labels are extracted from release/file names and shown on the source link when present. Series grouping depends on standard season/episode naming in the release title or files.
