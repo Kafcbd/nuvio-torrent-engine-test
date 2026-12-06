@@ -289,11 +289,11 @@ private class DiabloTorrentApi : MainAPI() {
                 episode = number.episode,
                 quality = qualityLabel(result.title + " " + file.path)
             )
-            newEpisode(url = selection.encode(), fix = false) {
+            this@DiabloTorrentApi.newEpisode(selection.encode(), {
                 name = episodeTitle
                 season = number.season
                 episode = number.episode
-            }
+            }, false)
         }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 1 }, { it.name ?: "" }))
 
         require(episodes.isNotEmpty()) { "No playable episodes were found in this torrent" }
