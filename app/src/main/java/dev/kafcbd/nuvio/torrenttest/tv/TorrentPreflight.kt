@@ -96,6 +96,10 @@ internal object TorrentPreflight {
             uri.scheme.equals("https", true) ||
             uri.scheme.equals("udp", true)) { "Unsupported tracker URL scheme" }
         require(!uri.host.isNullOrBlank()) { "Tracker URL has no host" }
+        val host = uri.host.lowercase()
+        require(host == "diablotorrent.net" || host.endsWith(".diablotorrent.net")) {
+            "Tracker URL is not a DiabloTorrent tracker"
+        }
         require(uri.userInfo == null) { "Tracker URL must not embed credentials" }
         require(uri.fragment == null) { "Tracker URL must not contain a fragment" }
     }
