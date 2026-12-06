@@ -1,0 +1,11 @@
+{
+  "name": "nuvio-mobile-termux-torrent-bridge",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "webtorrent": "3.0.21"
+  }
+}
