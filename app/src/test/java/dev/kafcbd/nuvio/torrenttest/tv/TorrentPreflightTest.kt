@@ -5,47 +5,53 @@ import org.junit.Test
 import java.security.MessageDigest
 
 class TorrentPreflightTest {
-    private fun torrent(privateFlag: String = "i1e", announceList: String? = null): ByteArray {
-        val list = announceList?.let { "13:announce-list$it" } ?: ""
-        val text = "d8:announce28:https://tracker.diablotorrent.net/a4:info d6:lengthi123e4:name4:test7:private$privateFlag e$list e"
-            .replace("info d", "infod")
-        return text.toByteArray(Charsets.UTF_8)
+    private val tracker = "https://tracker.diablotorrent.net/announce"
+
+    private fun bstr(value: String): String = "${value.toByteArray(Charsets.UTF_8).size}:$value"
+    private fun torrent(privateField: String? = "i1e", extraTrackers: List<String> = emptyList()): ByteArray {
+        val infoFields = "6:lengthi123e4:name4:test" +
+            (privateField?.let { "7:private$it" } ?: "")
+        val info = "d$infoFields" + "e"
+        val announceList = if (extraTrackers.isEmpty()) "" else {
+            "13:announce-list" + "l" + "l" +
+                (listOf(tracker) + extraTrackers).joinToString("") { bstr(it) } +
+                "ee"
+        }
+        return ("d8:announce" + bstr(tracker) + announceList +
+            "4:info" + info + "e").toByteArray(Charsets.UTF_8)
     }
 
     @Test fun acceptsPrivateSingleTrackerAndPreservesExactInfoBytes() {
         val bytes = torrent()
         val result = TorrentPreflight.inspect(bytes)
         assertTrue(result.privateTorrent)
-        assertEquals("https://tracker.diablotorrent.net/a", result.announceUrl)
-        assertEquals(1, result.trackerUrls.size)
+        assertEquals(tracker, result.announceUrl)
+        assertEquals(listOf(tracker), result.trackerUrls)
         assertEquals(
             MessageDigest.getInstance("SHA-1").digest(result.infoBytes)
                 .joinToString("") { "%02x".format(it) },
             result.infoHash
         )
-        assertTrue(String(bytes).contains(String(result.infoBytes)))
+        assertTrue(String(bytes, Charsets.UTF_8).contains(String(result.infoBytes, Charsets.UTF_8)))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsPrivateFlagZero() {
+        TorrentPreflight.inspect(torrent(privateField = "i0e"))
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsMissingPrivateFlag() {
-        TorrentPreflight.inspect(torrent(privateFlag = "i0e"))
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsMissingPrivateFlagField() {
-        val bytes = "d8:announce28:https://tracker.diablotorrent.net/a4:infod6:lengthi1e4:name1:xe e"
-            .replace("xe e", "xe e")
-        TorrentPreflight.inspect(bytes.toByteArray())
+        TorrentPreflight.inspect(torrent(privateField = null))
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsMultipleDistinctTrackers() {
-        val tier = "ll28:https://tracker.diablotorrent.net/a27:https://other.example/announceee"
-        TorrentPreflight.inspect(torrent(announceList = tier))
+        TorrentPreflight.inspect(torrent(extraTrackers = listOf("https://other.example/announce")))
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun rejectsNonCanonicalOrTrailingData() {
+    fun rejectsTrailingBytes() {
         TorrentPreflight.inspect(torrent() + "garbage".toByteArray())
     }
 }
