@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: nuvio-tv-dex-${{ github.ref }}
+  group: nuvio-tv-dex-retry-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
