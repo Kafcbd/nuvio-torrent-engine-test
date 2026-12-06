@@ -7,8 +7,11 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.getQualityFromString
+import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
+import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.newExtractorLink
@@ -130,10 +133,55 @@ private data class DiabloResult(
     }
 }
 
+private data class EpisodeSelection(
+    val downloadPath: String,
+    val filePath: String,
+    val title: String,
+    val season: Int,
+    val episode: Int
+) {
+    fun encode(): String {
+        val json = JSONObject()
+            .put("downloadPath", downloadPath)
+            .put("filePath", filePath)
+            .put("title", title)
+            .put("season", season)
+            .put("episode", episode)
+            .toString()
+        return "diablo-episode://" + Base64.encodeToString(
+            json.toByteArray(StandardCharsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+    }
+
+    companion object {
+        fun decode(value: String): EpisodeSelection {
+            require(value.startsWith("diablo-episode://")) { "Invalid DiabloTorrent episode selection" }
+            val encoded = value.removePrefix("diablo-episode://")
+            val json = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8))
+            val path = json.getString("downloadPath")
+            val file = json.getString("filePath")
+            require(path.startsWith("/") && !path.startsWith("//")) { "Invalid tracker download path" }
+            require(file.isNotBlank() && !file.startsWith("/") && !file.split('/').contains("..")) {
+                "Invalid torrent file path"
+            }
+            return EpisodeSelection(
+                downloadPath = path,
+                filePath = file,
+                title = json.optString("title"),
+                season = json.optInt("season", 1),
+                episode = json.optInt("episode", 1)
+            )
+        }
+    }
+}
+
+private data class EpisodeNumber(val season: Int, val episode: Int)
+
 private class DiabloTorrentApi : MainAPI() {
     override var name = "DiabloTorrent — Nuvio TV"
     override var mainUrl = "https://diablotorrent.net"
-    override val supportedTypes = setOf(TvType.Movie)
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override suspend fun search(query: String): List<SearchResponse> = withContext(Dispatchers.IO) {
         val keywords = query.trim().take(160)
@@ -154,6 +202,7 @@ private class DiabloTorrentApi : MainAPI() {
                 val title = row.optString("title").trim()
                 val path = row.optString("downloadPath")
                 if (title.isBlank() || !path.startsWith("/") || path.startsWith("//")) continue
+                if (isAbove1080p(title)) continue
 
                 val result = DiabloResult(
                     title = title,
@@ -163,14 +212,31 @@ private class DiabloTorrentApi : MainAPI() {
                     size = row.optString("size")
                 )
                 val year = Regex("(?:19|20)\\d{2}").find(title)?.value?.toIntOrNull()
-                found += newMovieSearchResponse(
-                    name = keywords,
-                    url = result.toPluginUrl(),
-                    type = TvType.Movie,
-                    fix = false
-                ) {
-                    this.year = year
-                    this.quality = getQualityFromString(title)
+                val quality = qualityFromRelease(title)
+                val releaseEpisode = parseEpisodeNumber(title)
+                val series = isSeriesRelease(title)
+
+                if (series) {
+                    val seriesName = cleanSeriesTitle(title, keywords)
+                    found += newTvSeriesSearchResponse(
+                        name = seriesName,
+                        url = result.toPluginUrl(),
+                        type = TvType.TvSeries,
+                        fix = false
+                    ) {
+                        this.year = year
+                        this.quality = quality
+                    }
+                } else {
+                    found += newMovieSearchResponse(
+                        name = keywords,
+                        url = result.toPluginUrl(),
+                        type = TvType.Movie,
+                        fix = false
+                    ) {
+                        this.year = year
+                        this.quality = quality
+                    }
                 }
             }
 
@@ -183,12 +249,55 @@ private class DiabloTorrentApi : MainAPI() {
     }
 
     override suspend fun load(url: String) = withContext(Dispatchers.IO) {
+        if (url.startsWith("diablo-episode://")) {
+            throw IllegalArgumentException("Select the series first, then open an episode")
+        }
         val result = DiabloResult.fromPluginUrl(url)
-        newMovieLoadResponse(
-            name = result.title,
+        if (!isSeriesRelease(result.title)) {
+            return@withContext newMovieLoadResponse(
+                name = result.title,
+                url = url,
+                type = TvType.Movie,
+                dataUrl = url
+            )
+        }
+
+        val torrentBytes = downloadTorrent(result.downloadPath)
+        val preflight = TorrentPreflight.inspect(torrentBytes)
+        val candidates = preflight.files.filter { file ->
+            isVideoFile(file.path) && !isAbove1080p(file.path) && !isSampleFile(file.path)
+        }
+        require(candidates.isNotEmpty()) {
+            "This series torrent has no supported video files at 1080p or below"
+        }
+
+        val releaseNumber = parseEpisodeNumber(result.title)
+        val seasonFallback = parseSeasonNumber(result.title) ?: releaseNumber?.season ?: 1
+        val episodes = candidates.mapIndexed { index, file ->
+            val number = parseEpisodeNumber(file.path)
+                ?: releaseNumber
+                ?: EpisodeNumber(seasonFallback, index + 1)
+            val episodeTitle = episodeDisplayName(file.path, number)
+            val selection = EpisodeSelection(
+                downloadPath = result.downloadPath,
+                filePath = file.path,
+                title = episodeTitle,
+                season = number.season,
+                episode = number.episode
+            )
+            newEpisode(url = selection.encode(), fix = false) {
+                name = episodeTitle
+                season = number.season
+                episode = number.episode
+            }
+        }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 1 }, { it.name ?: "" }))
+
+        require(episodes.isNotEmpty()) { "No playable episodes were found in this torrent" }
+        newTvSeriesLoadResponse(
+            name = cleanSeriesTitle(result.title, result.title),
             url = url,
-            type = TvType.Movie,
-            dataUrl = url
+            type = TvType.TvSeries,
+            episodes = episodes
         )
     }
 
@@ -198,10 +307,12 @@ private class DiabloTorrentApi : MainAPI() {
         subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
         callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        val result = DiabloResult.fromPluginUrl(data)
-        val torrentBytes = downloadTorrent(result.downloadPath)
+        val episode = if (data.startsWith("diablo-episode://")) EpisodeSelection.decode(data) else null
+        val result = if (episode == null) DiabloResult.fromPluginUrl(data) else null
+        val downloadPath = episode?.downloadPath ?: result!!.downloadPath
+        val torrentBytes = downloadTorrent(downloadPath)
 
-        // Verify the original metadata, then pass those exact bytes to Nuvio.
+        // Verify the original private metadata and preserve its exact bytes.
         val preflight = TorrentPreflight.inspect(torrentBytes)
         val trackerHost = URI(preflight.announceUrl).host?.lowercase()
             ?: error("Private torrent has no valid tracker host")
@@ -215,27 +326,30 @@ private class DiabloTorrentApi : MainAPI() {
         val engine = EngineHolder.requireEngine()
         val torrentId = engine.addTorrent(torrentBytes)
         val videos = engine.files(torrentId).filter { file ->
-            VIDEO_EXTENSIONS.split(',').any { extension -> file.path.endsWith(extension, true) }
+            isVideoFile(file.path) && !isAbove1080p(file.path)
         }
-        val video = videos
-            .filterNot { file ->
-                val lower = file.path.lowercase()
-                lower.contains("sample") || lower.contains("trailer") ||
-                    lower.contains("extra") || lower.contains("featurette")
-            }
-            .maxByOrNull { it.size }
-            ?: videos.maxByOrNull { it.size }
-            ?: error("The selected private torrent contains no supported video file")
+        val video = if (episode != null) {
+            videos.firstOrNull { it.path == episode.filePath }
+                ?: error("The selected episode file is not available in the verified torrent")
+        } else {
+            videos
+                .filterNot { file -> isSampleFile(file.path) }
+                .maxByOrNull { it.size }
+                ?: videos.maxByOrNull { it.size }
+                ?: error("The selected private torrent contains no supported video file at 1080p or below")
+        }
 
         val stream = engine.prepareStream(
             torrentId = torrentId,
             fileIndex = video.index,
             filenameHint = video.path.substringAfterLast('/')
         )
+        val displayTitle = episode?.title ?: result!!.title
+        val quality = qualityLabel(displayTitle + " " + video.path)
         callback(
             newExtractorLink(
                 source = name,
-                name = result.title + " — DiabloTorrent / Nuvio native engine",
+                name = displayTitle + " — " + (quality ?: "up to 1080p") + " / DiabloTorrent",
                 url = stream.url
             )
         )
@@ -284,5 +398,83 @@ private class DiabloTorrentApi : MainAPI() {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun isVideoFile(path: String): Boolean =
+        VIDEO_EXTENSIONS.split(',').any { path.endsWith(it, true) }
+
+    private fun isSampleFile(path: String): Boolean {
+        val lower = path.lowercase()
+        return lower.contains("sample") || lower.contains("trailer") ||
+            lower.contains("extra") || lower.contains("featurette")
+    }
+
+    private fun isAbove1080p(value: String): Boolean =
+        Regex("(?i)(?:\\b(?:1440|2160|4320)p\\b|\\b(?:2k|4k|8k|uhd)\\b|ultra[ ._-]?hd)").containsMatchIn(value)
+
+    private fun qualityLabel(value: String): String? {
+        val match = Regex("(?i)\\b(1080p|720p|576p|540p|480p|360p|2160p|1440p|4k|8k|uhd)\\b")
+            .find(value)?.value?.uppercase() ?: return null
+        return match
+    }
+
+    private fun qualityFromRelease(value: String) = when (qualityLabel(value)?.lowercase()) {
+        "1080p", "720p" -> getQualityFromString("hd")
+        "576p", "540p", "480p", "360p" -> getQualityFromString("sd")
+        "2160p", "1440p", "4k", "8k", "uhd" -> getQualityFromString("uhd")
+        else -> {
+            val token = Regex("(?i)\\b(web-dl|webrip|bluray|bdrip|dvdrip|hdtv)\\b")
+                .find(value)?.value
+            getQualityFromString(token)
+        }
+    }
+
+    private fun parseEpisodeNumber(value: String): EpisodeNumber? {
+        Regex("(?i)\\bS(\\d{1,2})[ ._-]*E(\\d{1,3})\\b").find(value)?.let {
+            return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
+        Regex("(?i)\\b(\\d{1,2})x(\\d{1,3})\\b").find(value)?.let {
+            return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
+        Regex("(?i)season[ ._-]*(\\d{1,2}).{0,12}episode[ ._-]*(\\d{1,3})").find(value)?.let {
+            return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
+        return null
+    }
+
+    private fun parseSeasonNumber(value: String): Int? {
+        Regex("(?i)\\bS(\\d{1,2})(?:[ ._-]|$)").find(value)?.let {
+            return it.groupValues[1].toIntOrNull()
+        }
+        Regex("(?i)\\bseason[ ._-]*(\\d{1,2})\\b").find(value)?.let {
+            return it.groupValues[1].toIntOrNull()
+        }
+        return null
+    }
+
+    private fun isSeriesRelease(value: String): Boolean =
+        parseEpisodeNumber(value) != null ||
+            parseSeasonNumber(value) != null ||
+            Regex("(?i)\\b(complete[ ._-]*(season|series)|full[ ._-]*series)\\b").containsMatchIn(value)
+
+    private fun cleanSeriesTitle(value: String, fallback: String): String {
+        val tokens = value.replace('_', ' ').replace('.', ' ').split(Regex("\\s+")).filter { it.isNotBlank() }
+        val stop = tokens.indexOfFirst { token ->
+            token.matches(Regex("(?i)S\\d{1,2}(?:E\\d{1,3})?")) ||
+                token.matches(Regex("(?i)\\d{1,2}x\\d{1,3}")) ||
+                token.matches(Regex("(?i)(2160p|1440p|1080p|720p|480p|4k|8k|uhd|webrip|web-dl|bluray|hdtv)")) ||
+                token.matches(Regex("(19|20)\\d{2}")) ||
+                token.equals("complete", true) || token.equals("full", true)
+        }
+        val cleaned = (if (stop > 0) tokens.take(stop) else tokens).joinToString(" ").trim()
+        return cleaned.ifBlank { fallback.trim() }
+    }
+
+    private fun episodeDisplayName(path: String, number: EpisodeNumber): String {
+        val raw = path.substringAfterLast('/').substringBeforeLast('.')
+            .replace('.', ' ').replace('_', ' ').trim()
+        val cleaned = raw.replace(Regex("(?i)S\\d{1,2}[ ._-]*E\\d{1,3}"), "").trim(' ', '-', '_', '.')
+        return cleaned.takeIf { it.isNotBlank() && it.length > 2 }
+            ?: "S%02dE%02d".format(number.season, number.episode)
     }
 }
