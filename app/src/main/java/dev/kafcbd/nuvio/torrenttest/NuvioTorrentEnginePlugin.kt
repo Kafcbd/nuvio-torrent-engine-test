@@ -138,7 +138,8 @@ private data class EpisodeSelection(
     val filePath: String,
     val title: String,
     val season: Int,
-    val episode: Int
+    val episode: Int,
+    val quality: String?
 ) {
     fun encode(): String {
         val json = JSONObject()
@@ -147,6 +148,7 @@ private data class EpisodeSelection(
             .put("title", title)
             .put("season", season)
             .put("episode", episode)
+            .put("quality", quality ?: "")
             .toString()
         return "diablo-episode://" + Base64.encodeToString(
             json.toByteArray(StandardCharsets.UTF_8),
@@ -170,7 +172,8 @@ private data class EpisodeSelection(
                 filePath = file,
                 title = json.optString("title"),
                 season = json.optInt("season", 1),
-                episode = json.optInt("episode", 1)
+                episode = json.optInt("episode", 1),
+                quality = json.optString("quality").takeIf { it.isNotBlank() }
             )
         }
     }
@@ -283,7 +286,8 @@ private class DiabloTorrentApi : MainAPI() {
                 filePath = file.path,
                 title = episodeTitle,
                 season = number.season,
-                episode = number.episode
+                episode = number.episode,
+                quality = qualityLabel(result.title + " " + file.path)
             )
             newEpisode(url = selection.encode(), fix = false) {
                 name = episodeTitle
@@ -345,7 +349,7 @@ private class DiabloTorrentApi : MainAPI() {
             filenameHint = video.path.substringAfterLast('/')
         )
         val displayTitle = episode?.title ?: result!!.title
-        val quality = qualityLabel(displayTitle + " " + video.path)
+        val quality = episode?.quality ?: qualityLabel(displayTitle + " " + video.path)
         callback(
             newExtractorLink(
                 source = name,
