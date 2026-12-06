@@ -32,17 +32,16 @@ internal object TorrentPreflight {
         val root = parser.parseDocument() as? Dict
             ?: throw IllegalArgumentException("Torrent root must be a bencoded dictionary")
 
-        val infoNode = root.values["info"]
+        val infoNode = root.values["info"] as? Dict
             ?: throw IllegalArgumentException("Torrent is missing its info dictionary")
-        val info = infoNode.value as? Dict
-            ?: throw IllegalArgumentException("Torrent info must be a dictionary")
+        val info = infoNode
 
-        val privateValue = info.values["private"]?.value as? IntValue
+        val privateValue = info.values["private"] as? IntValue
         require(privateValue?.value == 1L) {
             "Rejected: torrent does not explicitly declare private=1"
         }
 
-        val announce = root.values["announce"]?.value as? BytesValue
+        val announce = root.values["announce"] as? BytesValue
             ?: throw IllegalArgumentException("Private torrent is missing announce URL")
         val announceUrl = decodeUtf8(announce.value, "announce URL")
         validateTrackerUrl(announceUrl)
@@ -50,14 +49,14 @@ internal object TorrentPreflight {
         val urls = linkedSetOf(announceUrl)
         val announceListNode = root.values["announce-list"]
         if (announceListNode != null) {
-            val tiers = announceListNode.value as? ListValue
+            val tiers = announceListNode as? ListValue
                 ?: throw IllegalArgumentException("announce-list must be a list")
             for (tierNode in tiers.values) {
-                val tier = tierNode.value as? ListValue
+                val tier = tierNode as? ListValue
                     ?: throw IllegalArgumentException("announce-list tier must be a list")
                 require(tier.values.isNotEmpty()) { "announce-list contains an empty tier" }
                 for (trackerNode in tier.values) {
-                    val tracker = trackerNode.value as? BytesValue
+                    val tracker = trackerNode as? BytesValue
                         ?: throw IllegalArgumentException("announce-list tracker must be a byte string")
                     val url = decodeUtf8(tracker.value, "announce-list URL")
                     validateTrackerUrl(url)
