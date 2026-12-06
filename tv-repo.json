@@ -1,0 +1,8 @@
+{
+  "name": "Kafcbd Nuvio TV Native Engine Test",
+  "description": "TV-only DEX proof of concept for Nuvio's built-in native torrent engine. Uses a public sample torrent only.",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/feature/diablotorrent-mobile-plugin/tv-manifest.json"
+  ]
+}
