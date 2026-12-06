@@ -1,6 +1,6 @@
 # Nuvio Torrent Engine Test
 
-This repository builds a minimal external Cloudstream DEX plugin for Nuvio.
+This repository builds a minimal external Cloudstream DEX plugin for **Nuvio 1.1.0-beta.5**.
 
 ## What it tests
 
@@ -9,6 +9,8 @@ This repository builds a minimal external Cloudstream DEX plugin for Nuvio.
 3. The extension creates a separate `NuvioEngine` instance using the native library already bundled in the Nuvio APK.
 4. It downloads the public-domain Big Buck Bunny sample torrent, passes the original torrent bytes to `addTorrent()`, selects the MP4 file and calls `prepareStream()`.
 5. It returns the engine's loopback HTTP URL to the Nuvio player.
+
+The build is pinned to the exact `lib-nuvio-engine-android-0.1.4.aar` shipped in the Nuvio `1.1.0-beta.5` tag. Do not change this dependency to the moving `dev` branch unless the target Nuvio app version is changed too.
 
 The test uses a separate data/cache directory, an automatically assigned listen port, and disabled uploads. It does not use any private tracker credentials or private torrent.
 
@@ -22,7 +24,13 @@ https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/main/repo.jso
 
 Install **Nuvio Torrent Engine Test**, search for **Nuvio engine test**, and open the Big Buck Bunny result.
 
-GitHub Actions builds the `.cs3` file on each push to `main` and attaches it to a GitHub Release.
+The repository manifest points to `plugins.json`, which points to the generated `dist/nuvio-torrent-engine-test.cs3` artifact. The root `manifest.json` is retained as a direct-list compatibility entry and points to the same artifact.
+
+## Build and validation
+
+GitHub Actions builds against the pinned Nuvio host API on each push to `main`, validates the resulting `.cs3` ZIP structure and plugin entry-point manifest, publishes the artifact to `dist/`, and attaches it to a GitHub Release.
+
+A successful build confirms compile-time API compatibility and package structure. Actual runtime loading and torrent playback still need to be tested inside the target Nuvio app.
 
 ## Lifecycle
 
