@@ -3,6 +3,6 @@
   "description": "External DEX plugin test repository for Nuvio native torrent engine access.",
   "manifestVersion": 1,
   "pluginLists": [
-    "plugins.json"
+    "https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/main/plugins.json"
   ]
 }
