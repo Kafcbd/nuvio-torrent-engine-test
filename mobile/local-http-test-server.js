@@ -66,7 +66,7 @@ function createServer(video) {
 
     const range = request.headers.range;
     if (range) {
-      const match = /^bytes=(\\d*)-(\\d*)$/.exec(range.trim());
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
       if (!match || (!match[1] && !match[2])) {
         response.writeHead(416, { ...commonHeaders, "Content-Range": "bytes */" + video.length });
         return response.end();
