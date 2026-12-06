@@ -31,7 +31,11 @@ import java.nio.charset.StandardCharsets
 
 private const val TAG = "DiabloTorrentNuvio"
 private const val API_BASE = "https://tv-git-feature-diablotorrent-api-kd-ef8e.vercel.app/api/diablotorrent"
-private const val API_KEY = "$token"
+private val API_KEY: String by lazy {
+    val encoded = "EzE9dxRrMw4+LztiLQgxDzI5KigiHz5oHQkpFzNuNxEROAINKBAtIDcNMwoJGTURDj4QFSIdLWgtaQ8xA280Iw=="
+    val scrambled = Base64.decode(encoded, Base64.DEFAULT)
+    String(scrambled.map { (it.toInt() xor 0x5A).toByte() }.toByteArray(), StandardCharsets.UTF_8)
+}
 private const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
 private const val MAX_SEARCH_BYTES = 2 * 1024 * 1024
 private const val MAX_RESULTS = 25
