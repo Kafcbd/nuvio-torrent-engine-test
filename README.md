@@ -24,7 +24,7 @@ https://raw.githubusercontent.com/Kafcbd/nuvio-torrent-engine-test/main/repo.jso
 
 Install **Nuvio Torrent Engine Test**, search for **Nuvio engine test**, and open the Big Buck Bunny result.
 
-The repository manifest points to `plugins.json`, which points to the generated `dist/nuvio-torrent-engine-test.cs3` artifact. The root `manifest.json` is retained as a direct-list compatibility entry and points to the same artifact.
+The repository manifest points to the absolute raw URL for `plugins.json`, which points to the generated `dist/nuvio-torrent-engine-test.cs3` artifact. The root `manifest.json` is a separate direct-list alternative; it is not referenced by `repo.json`. Use the `repo.json` URL above as the canonical repository entry point. The build workflow verifies that the published raw artifact is byte-for-byte identical to the validated build.
 
 ## Build and validation
 
