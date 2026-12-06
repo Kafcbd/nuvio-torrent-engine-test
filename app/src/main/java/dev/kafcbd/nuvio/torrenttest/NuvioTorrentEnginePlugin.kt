@@ -28,17 +28,26 @@ private const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
 @CloudstreamPlugin
 class NuvioTorrentEnginePlugin : Plugin() {
     override fun load(context: Context) {
-        EngineHolder.initialize(context.applicationContext)
+        // Register the scraper before touching the native engine. The host needs
+        // the MainAPI even when engine initialization is unavailable; engine
+        // startup is deferred until the user actually opens the returned stream.
         registerMainAPI(NuvioTorrentTestApi())
-        Log.i(TAG, "Plugin loaded; host engine API resolved")
+        EngineHolder.setContext(context.applicationContext)
+        Log.i(TAG, "Plugin loaded; MainAPI registered; native engine startup deferred")
     }
 }
 
 private object EngineHolder {
     @Volatile private var instance: NuvioEngine? = null
+    @Volatile private var appContext: Context? = null
+
+    fun setContext(context: Context) {
+        appContext = context.applicationContext
+    }
 
     @Synchronized
-    fun initialize(context: Context) {
+    fun initialize() {
+        val context = appContext ?: error("Plugin context was not provided by the DEX loader")
         if (instance != null) return
         val root = File(context.filesDir, "nuvio-torrent-engine-test")
         val cache = File(context.cacheDir, "nuvio-torrent-engine-test")
@@ -59,8 +68,11 @@ private object EngineHolder {
         )
     }
 
-    fun requireEngine(): NuvioEngine =
-        instance ?: error("Nuvio engine was not initialized by the plugin loader")
+    fun requireEngine(): NuvioEngine {
+        instance?.let { return it }
+        initialize()
+        return instance ?: error("Native engine initialization completed without an engine instance")
+    }
 }
 
 private class NuvioTorrentTestApi : MainAPI() {
