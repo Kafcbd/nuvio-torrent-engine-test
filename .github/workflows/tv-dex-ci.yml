@@ -1,0 +1,45 @@
+name: TV DEX preflight tests
+
+on:
+  push:
+    branches: [feature/diablotorrent-mobile-plugin]
+    paths:
+      - 'app/**'
+      - '.github/workflows/tv-dex-ci.yml'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android compile SDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Download pinned Nuvio beta.5 engine AAR
+        run: |
+          mkdir -p app/libs
+          curl --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.4.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.4.aar
+          test -s app/libs/lib-nuvio-engine-android-0.1.4.aar
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Run TV torrent preflight unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Compile the DEX plugin
+        run: gradle --no-daemon :app:assembleRelease
