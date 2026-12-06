@@ -93,6 +93,20 @@ jobs:
             git push
           fi
 
+      - name: Verify published raw artifact
+        run: |
+          set -euo pipefail
+          url="https://raw.githubusercontent.com/${{ github.repository }}/main/dist/nuvio-torrent-engine-test.cs3"
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --location --silent --show-error "$url" --output downloaded.cs3; then
+              break
+            fi
+            sleep 3
+          done
+          test -s downloaded.cs3
+          cmp --silent nuvio-torrent-engine-test.cs3 downloaded.cs3
+          echo "Published raw artifact matches the validated build."
+
       - name: Publish latest test plugin
         uses: softprops/action-gh-release@v2
         with:
