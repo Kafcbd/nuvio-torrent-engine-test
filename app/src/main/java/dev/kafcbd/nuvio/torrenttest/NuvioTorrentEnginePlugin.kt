@@ -69,13 +69,26 @@ private class NuvioTorrentTestApi : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie)
 
     override suspend fun search(query: String): List<SearchResponse> {
-        if (!query.contains("nuvio", true) &&
-            !query.contains("engine", true) &&
-            !query.contains("torrent", true)
-        ) return emptyList()
+        // Nuvio's movie-source diagnostics invoke DEX search with the movie title
+        // (for TMDB 603 this is "The Matrix"), not with our plugin's test name.
+        // Match the explicit Matrix test target as well as manual test searches.
+        val normalized = query.trim().lowercase()
+        val isMatrixTest = normalized.contains("matrix") ||
+            normalized.contains("mátrix") ||
+            normalized == "603"
+        val isManualTest = normalized.contains("nuvio") ||
+            normalized.contains("engine") ||
+            normalized.contains("torrent") ||
+            normalized.contains("big buck bunny")
+        if (!isMatrixTest && !isManualTest) {
+            Log.d(TAG, "Ignoring non-test search query")
+            return emptyList()
+        }
+
+        Log.i(TAG, "Returning native-engine sample for supported test query")
         return listOf(
             newMovieSearchResponse(
-                name = "Big Buck Bunny — Nuvio native engine test",
+                name = "Nuvio native engine test — Big Buck Bunny sample",
                 url = "nuvio-engine-test://big-buck-bunny",
                 type = TvType.Movie
             )
