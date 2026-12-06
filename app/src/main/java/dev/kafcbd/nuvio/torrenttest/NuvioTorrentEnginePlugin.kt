@@ -13,6 +13,7 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
 import com.nuvio.engine.NuvioTorrentProfile
+import com.nuvio.engine.NuvioStorageMode
 import com.nuvio.engine.NuvioUploadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,6 +61,8 @@ private object EngineHolder {
                 memoryCacheCapacityBytes = 16L * 1024L * 1024L,
                 diskCacheCapacityBytes = 256L * 1024L * 1024L,
                 torrentProfile = NuvioTorrentProfile.Balanced,
+                storageMode = NuvioStorageMode.Disk,
+                memoryStorageCapacityBytes = 256L * 1024L * 1024L,
                 listenPort = 0,
                 uploadMode = NuvioUploadMode.Disabled,
                 streamInactivityTimeoutMilliseconds = 600_000
