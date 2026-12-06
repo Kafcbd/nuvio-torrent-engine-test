@@ -1,0 +1,56 @@
+name: Build Nuvio DEX plugin
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Download exact Nuvio engine compile-time AAR
+        run: |
+          mkdir -p app/libs
+          curl --fail --location --silent --show-error \
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/dev/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.7.aar
+          test -s app/libs/lib-nuvio-engine-android-0.1.7.aar
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Assemble plugin
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Package .cs3
+        run: |
+          python3 - <<'PY'
+          import json, zipfile
+          from pathlib import Path
+          apk = Path("app/build/outputs/apk/release/app-release-unsigned.apk")
+          output = Path("nuvio-torrent-engine-test.cs3")
+          with zipfile.ZipFile(apk) as source:
+              dex = source.read("classes.dex")
+          manifest = {
+              "name": "Nuvio Torrent Engine Test",
+              "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
+              "version": 1,
+              "requiresResources": False
+          }
+          with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
+              target.writestr("classes.dex", dex)
+              target.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
+          print(f"Created {output} ({output.stat().st_size} bytes)")
+          PY
+      - name: Publish latest test plugin
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: Nuvio Torrent Engine Test v0.1.${{ github.run_number }}
+          files: nuvio-torrent-engine-test.cs3
+          make_latest: true
