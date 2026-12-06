@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral(); maven("https://jitpack.io") }
 }
 rootProject.name = "NuvioTorrentEngineTest"
-include(":app")
+include(":app", ":host-api-stubs")
