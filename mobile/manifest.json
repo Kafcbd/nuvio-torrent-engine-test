@@ -1,7 +1,7 @@
 {
-  "name": "Nuvio Torrent Engine Test",
-  "version": "0.1.0",
-  "description": "Minimal Nuvio Mobile P2P engine smoke test using a public WebTorrent sample torrent.",
+  "name": "Nuvio Mobile Test Plugins",
+  "version": "0.2.0",
+  "description": "Isolated smoke tests for the Nuvio Mobile plugin and playback interfaces.",
   "author": "Kafcbd",
   "scrapers": [
     {
@@ -10,6 +10,17 @@
       "description": "Logs the engine class, fetches a public test torrent, parses its info-hash and returns a Nuvio torrent stream URL.",
       "version": "0.1.0",
       "filename": "diablotorrent-test.js",
+      "supportedTypes": ["movie"],
+      "enabled": true,
+      "hasSettings": false,
+      "supportedPlatforms": ["android"]
+    },
+    {
+      "id": "nuvio-local-http-test",
+      "name": "Nuvio Local HTTP Test",
+      "description": "Tests Nuvio Mobile playback from a local HTTP server running in Termux. No torrent or tracker is used.",
+      "version": "0.1.0",
+      "filename": "localhost-test.js",
       "supportedTypes": ["movie"],
       "enabled": true,
       "hasSettings": false,
