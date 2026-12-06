@@ -1,0 +1,153 @@
+package dev.kafcbd.nuvio.torrenttest
+
+import android.content.Context
+import android.util.Log
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
+import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.nuvio.engine.NuvioEngine
+import com.nuvio.engine.NuvioEngineConfig
+import com.nuvio.engine.NuvioTorrentProfile
+import com.nuvio.engine.NuvioUploadMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val TAG = "NuvioTorrentTest"
+private const val TEST_TORRENT_URL = "https://webtorrent.io/torrents/big-buck-bunny.torrent"
+private const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
+
+@CloudstreamPlugin
+class NuvioTorrentEnginePlugin : Plugin() {
+    override fun load(context: Context) {
+        EngineHolder.initialize(context.applicationContext)
+        registerMainAPI(NuvioTorrentTestApi())
+        Log.i(TAG, "Plugin loaded; host engine API resolved")
+    }
+}
+
+private object EngineHolder {
+    @Volatile private var instance: NuvioEngine? = null
+
+    @Synchronized
+    fun initialize(context: Context) {
+        if (instance != null) return
+        val root = File(context.filesDir, "nuvio-torrent-engine-test")
+        val cache = File(context.cacheDir, "nuvio-torrent-engine-test")
+        val dataDir = File(root, "data").apply { mkdirs() }
+        val cacheDir = File(cache, "cache").apply { mkdirs() }
+        instance = NuvioEngine.create(
+            NuvioEngineConfig(
+                dataDirectory = dataDir,
+                cacheDirectory = cacheDir,
+                memoryCacheCapacityBytes = 16L * 1024L * 1024L,
+                diskCacheCapacityBytes = 256L * 1024L * 1024L,
+                torrentProfile = NuvioTorrentProfile.Balanced,
+                listenPort = 0,
+                uploadMode = NuvioUploadMode.Disabled,
+                streamInactivityTimeoutMilliseconds = 600_000,
+                warmTorrentTimeoutMilliseconds = 120_000
+            ),
+            Dispatchers.IO
+        )
+    }
+
+    fun requireEngine(): NuvioEngine =
+        instance ?: error("Nuvio engine was not initialized by the plugin loader")
+}
+
+private class NuvioTorrentTestApi : MainAPI() {
+    override var name = "Nuvio Torrent Engine Test"
+    override var mainUrl = "https://webtorrent.io"
+    override val supportedTypes = setOf(TvType.Movie)
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        if (!query.contains("nuvio", true) &&
+            !query.contains("engine", true) &&
+            !query.contains("torrent", true)
+        ) return emptyList()
+        return listOf(
+            newMovieSearchResponse(
+                name = "Big Buck Bunny — Nuvio native engine test",
+                url = "nuvio-engine-test://big-buck-bunny",
+                type = TvType.Movie
+            )
+        )
+    }
+
+    override suspend fun load(url: String) = newMovieLoadResponse(
+        name = "Big Buck Bunny — Nuvio native engine test",
+        url = url,
+        type = TvType.Movie,
+        dataUrl = url
+    )
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+        callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        val engine = EngineHolder.requireEngine()
+        val torrentId = engine.addTorrent(downloadTorrent(TEST_TORRENT_URL))
+        val video = engine.files(torrentId).firstOrNull {
+            it.path.endsWith(".mp4", true) ||
+                it.path.endsWith(".mkv", true) ||
+                it.path.endsWith(".webm", true)
+        } ?: error("The public test torrent contains no supported video file")
+
+        val stream = engine.prepareStream(
+            torrentId = torrentId,
+            fileIndex = video.index,
+            filenameHint = video.path.substringAfterLast('/')
+        )
+        callback(
+            newExtractorLink(
+                source = name,
+                name = "Big Buck Bunny — native torrent engine",
+                url = stream.url
+            )
+        )
+        Log.i(TAG, "Native engine prepared a local stream for the public test torrent")
+        true
+    }
+
+    private fun downloadTorrent(url: String): ByteArray {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "NuvioTorrentEngineTest/0.1")
+        }
+        try {
+            val status = connection.responseCode
+            check(status in 200..299) { "Test torrent download returned HTTP $status" }
+            require(connection.contentLengthLong <= MAX_TORRENT_BYTES) {
+                "Test torrent exceeds the 4 MiB safety limit"
+            }
+            val output = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    require(output.size() + count <= MAX_TORRENT_BYTES) {
+                        "Test torrent exceeds the 4 MiB safety limit"
+                    }
+                    output.write(buffer, 0, count)
+                }
+            }
+            return output.toByteArray()
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
