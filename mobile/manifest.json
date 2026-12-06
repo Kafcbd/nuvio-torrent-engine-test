@@ -1,6 +1,6 @@
 {
   "name": "Nuvio Mobile Test Plugins",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Isolated smoke tests for the Nuvio Mobile plugin and playback interfaces.",
   "author": "Kafcbd",
   "scrapers": [
@@ -21,6 +21,17 @@
       "description": "Tests Nuvio Mobile playback from a local HTTP server running in Termux. No torrent or tracker is used.",
       "version": "0.1.0",
       "filename": "localhost-test.js",
+      "supportedTypes": ["movie"],
+      "enabled": true,
+      "hasSettings": false,
+      "supportedPlatforms": ["android"]
+    },
+    {
+      "id": "nuvio-webtorrent-local-stream-test",
+      "name": "Nuvio WebTorrent Local Stream Test",
+      "description": "Plays a torrent selected by the Termux WebTorrent engine through a loopback HTTP stream. Requires the Termux daemon.",
+      "version": "0.1.0",
+      "filename": "webtorrent-local-plugin.js",
       "supportedTypes": ["movie"],
       "enabled": true,
       "hasSettings": false,
