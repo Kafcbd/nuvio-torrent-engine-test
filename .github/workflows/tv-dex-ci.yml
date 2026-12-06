@@ -5,6 +5,7 @@ on:
     branches: [feature/diablotorrent-mobile-plugin]
     paths:
       - 'app/**'
+      - 'tv-manifest.json'
       - '.github/workflows/tv-dex-ci.yml'
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
@@ -63,7 +64,7 @@ jobs:
           manifest = {
               "name": "Nuvio TV Native Engine Test",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
-              "version": 1,
+              "version": 2,
               "requiresResources": False
           }
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
