@@ -1,0 +1,19 @@
+{
+  "name": "Nuvio Torrent Engine Test",
+  "version": "0.1.0",
+  "description": "Minimal Nuvio Mobile P2P engine smoke test using a public WebTorrent sample torrent.",
+  "author": "Kafcbd",
+  "scrapers": [
+    {
+      "id": "nuvio-torrent-engine-test",
+      "name": "Nuvio Torrent Engine Test",
+      "description": "Logs the engine class, fetches a public test torrent, parses its info-hash and returns a Nuvio torrent stream URL.",
+      "version": "0.1.0",
+      "filename": "diablotorrent-test.js",
+      "supportedTypes": ["movie"],
+      "enabled": true,
+      "hasSettings": false,
+      "supportedPlatforms": ["android"]
+    }
+  ]
+}
