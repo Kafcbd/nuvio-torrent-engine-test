@@ -2,12 +2,13 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
 android {
     namespace = "dev.kafcbd.nuvio.torrenttest"
     compileSdk = 36
     defaultConfig {
         applicationId = "dev.kafcbd.nuvio.torrenttest"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
@@ -24,10 +25,10 @@ kotlin {
     }
 }
 dependencies {
-    // These runtime classes are supplied by the Nuvio host app.
+    // All of these are provided by the Nuvio 1.1.0-beta.5 host at runtime.
     compileOnly(kotlin("stdlib"))
-    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     compileOnly("com.github.recloudstream.cloudstream:library:v4.7.0")
     compileOnly(project(":host-api-stubs"))
-    compileOnly(files("libs/lib-nuvio-engine-android-0.1.7.aar"))
+    compileOnly(files("libs/lib-nuvio-engine-android-0.1.4.aar"))
 }
