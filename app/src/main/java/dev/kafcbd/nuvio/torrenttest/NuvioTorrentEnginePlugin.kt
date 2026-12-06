@@ -88,7 +88,11 @@ private class NuvioTorrentTestApi : MainAPI() {
         Log.i(TAG, "Returning native-engine sample for supported test query")
         return listOf(
             newMovieSearchResponse(
-                name = "Nuvio native engine test — Big Buck Bunny sample",
+                // ExternalExtensionRunner rejects results whose title does not
+                // match the TMDB title (minimum similarity 0.5). Keep the
+                // diagnostic query as the result title; the sample name is
+                // displayed only after the result is opened.
+                name = query.trim(),
                 url = "nuvio-engine-test://big-buck-bunny",
                 type = TvType.Movie
             )
