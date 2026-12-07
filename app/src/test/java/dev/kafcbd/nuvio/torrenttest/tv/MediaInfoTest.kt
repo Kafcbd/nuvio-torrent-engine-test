@@ -27,7 +27,7 @@ class MediaInfoTest {
         assertEquals(1080, info.height)
         assertEquals(4.5, info.videoBitrateMbps!!, 0.01)
         assertEquals(4.7, info.overallBitrateMbps!!, 0.01)
-        assertEquals("AVC", info.videoCodec)
+        assertEquals("H.264", info.videoCodec)
         assertFalse(info.above1080p)
     }
 
