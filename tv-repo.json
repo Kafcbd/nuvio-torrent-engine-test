@@ -1,5 +1,5 @@
 {
-  "name": "Kafcbd DiabloTorrent for Nuvio TV",
+  "name": "DiabloTorrent",
   "description": "Android TV external DEX provider for DiabloTorrent using the Nuvio native torrent engine. Tracker credentials stay server-side.",
   "manifestVersion": 1,
   "pluginLists": [
