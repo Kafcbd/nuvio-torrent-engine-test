@@ -230,7 +230,7 @@ private data class EpisodeSelection(
     }
 }
 
-private data class MediaInfo(
+internal data class MediaInfo(
     val width: Int?,
     val height: Int?,
     val videoBitrateMbps: Double?,
@@ -249,8 +249,8 @@ private data class MediaInfo(
         fun parse(nfo: String): MediaInfo? {
             if (nfo.isBlank()) return null
             val lines = nfo.replace("\r", "").lines()
-            val videoStart = lines.indexOfFirst { it.trim().equals("Video", true) }
-            val audioStart = if (videoStart >= 0) lines.indexOfFirstFrom(videoStart + 1) { it.trim().equals("Audio", true) } else -1
+            val videoStart = lines.indexOfFirst { it.trim().startsWith("Video", true) }
+            val audioStart = if (videoStart >= 0) lines.indexOfFirstFrom(videoStart + 1) { it.trim().startsWith("Audio", true) } else -1
             val videoLines = if (videoStart >= 0) lines.subList(videoStart, if (audioStart > videoStart) audioStart else lines.size) else lines
             fun number(pattern: Regex, source: List<String>): Int? =
                 source.firstNotNullOfOrNull { line -> pattern.find(line)?.groupValues?.getOrNull(1)?.replace(",", "")?.replace(" ", "")?.toIntOrNull() }
@@ -434,14 +434,13 @@ private class DiabloTorrentApi : MainAPI() {
         val results = if (episode != null) {
             episode.candidates.map { it.result }.distinctBy { it.downloadPath }
         } else {
-            DiabloBundle.decode(data).results
+            DiabloBundle.decode(data).results.distinctBy { it.downloadPath }
         }
         if (results.isEmpty()) return@withContext false
 
         val mediaInfo = inspectMediaInfo(results)
         val torrentBytesByPath = downloadTorrents(results)
         var published = 0
-        val candidateByPath = episode?.candidates?.associateBy { it.result.downloadPath to it.filePath }.orEmpty()
 
         for (result in results) {
             try {
@@ -468,9 +467,9 @@ private class DiabloTorrentApi : MainAPI() {
                     isVideoFile(file.path) && !isAbove1080p(file.path)
                 }
                 val video = if (episode != null) {
-                    val selected = episode.candidates.firstOrNull { it.result.downloadPath == result.downloadPath }
-                    val exactPath = selected?.filePath ?: candidateByPath.entries
-                        .firstOrNull { it.key.first == result.downloadPath }?.key?.second
+                    val exactPath = episode.candidates.firstOrNull {
+                        it.result.downloadPath == result.downloadPath
+                    }?.filePath
                     files.firstOrNull { it.path == exactPath }
                 } else {
                     files.filterNot { file -> isSampleFile(file.path) }.maxByOrNull { it.size }
