@@ -3,7 +3,7 @@
     "name": "DiabloTorrent — Nuvio TV",
     "internalName": "DiabloTorrentNuvioTV",
     "description": "Searches DiabloTorrent and ranks manually selectable sources by title match, resolution, NFO bitrate, seed availability, audio tags, and NFO completeness. Keeps 720p and 1080p; excludes confirmed resolutions above 1080p.",
-    "version": 7,
+    "version": 8,
     "apiVersion": 1,
     "status": 1,
     "authors": ["Kafcbd"],
