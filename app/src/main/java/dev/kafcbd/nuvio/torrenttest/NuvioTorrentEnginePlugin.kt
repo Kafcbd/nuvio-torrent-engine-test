@@ -324,7 +324,6 @@ private class DiabloTorrentApi : MainAPI() {
             // tracker variants as separate manual choices instead of losing duplicates.
             val found = ArrayList<SearchResponse>(2)
             if (results.isNotEmpty()) {
-                val year = Regex("(?:19|20)\\d{2}").find(results.first().title)?.value?.toIntOrNull()
                 val movieBundle = DiabloBundle(keywords, false, results)
                 found += newMovieSearchResponse(
                     name = keywords,
@@ -332,7 +331,6 @@ private class DiabloTorrentApi : MainAPI() {
                     type = TvType.Movie,
                     fix = false
                 ) {
-                    this.year = year
                     this.quality = qualityFromRelease(results.first().title)
                 }
 
