@@ -299,52 +299,61 @@ private class DiabloTorrentApi : MainAPI() {
             )
             val json = JSONObject(String(response, StandardCharsets.UTF_8))
             val rows = json.optJSONArray("results") ?: return@withContext emptyList()
-            val found = ArrayList<SearchResponse>(minOf(rows.length(), MAX_RESULTS))
+            val results = ArrayList<DiabloResult>(minOf(rows.length(), MAX_RESULTS))
 
             for (index in 0 until minOf(rows.length(), MAX_RESULTS)) {
                 val row = rows.optJSONObject(index) ?: continue
                 val title = row.optString("title").trim()
                 val path = row.optString("downloadPath")
+                val details = row.optString("detailsPath")
                 if (title.isBlank() || !path.startsWith("/") || path.startsWith("//")) continue
                 if (isAbove1080p(title)) continue
-
-                val result = DiabloResult(
+                results += DiabloResult(
                     title = title,
                     downloadPath = path,
+                    detailsPath = details.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "",
                     seeders = row.optInt("seeders"),
                     leechers = row.optInt("leechers"),
                     size = row.optString("size")
                 )
-                val year = Regex("(?:19|20)\\d{2}").find(title)?.value?.toIntOrNull()
-                val quality = qualityFromRelease(title)
-                val releaseEpisode = parseEpisodeNumber(title)
-                val series = isSeriesRelease(title)
+            }
 
-                if (series) {
-                    val seriesName = cleanSeriesTitle(title, keywords)
-                    found += newTvSeriesSearchResponse(
-                        name = seriesName,
-                        url = result.toPluginUrl(),
-                        type = TvType.TvSeries,
-                        fix = false
-                    ) {
-                        this.year = year
-                        this.quality = quality
-                    }
-                } else {
-                    found += newMovieSearchResponse(
-                        name = keywords,
-                        url = result.toPluginUrl(),
-                        type = TvType.Movie,
-                        fix = false
-                    ) {
-                        this.year = year
-                        this.quality = quality
-                    }
+            // Nuvio's search-based runner intentionally picks one best-matching SearchResponse.
+            // Group every tracker release into that single media response; loadLinks() then
+            // exposes each torrent as a separate, manually selectable source.
+            val seriesResults = results.filter { isSeriesRelease(it.title) }
+            val movieResults = results.filterNot { isSeriesRelease(it.title) }
+            val found = ArrayList<SearchResponse>(2)
+
+            if (seriesResults.isNotEmpty()) {
+                val bundle = DiabloBundle(keywords, true, seriesResults)
+                val year = Regex("(?:19|20)\\d{2}").find(seriesResults.first().title)?.value?.toIntOrNull()
+                found += newTvSeriesSearchResponse(
+                    name = keywords,
+                    url = bundle.encode(),
+                    type = TvType.TvSeries,
+                    fix = false
+                ) {
+                    this.year = year
+                    this.quality = qualityFromRelease(seriesResults.first().title)
                 }
             }
 
-            Log.i(TAG, "Tracker search completed; " + found.size + " result(s)")
+            if (movieResults.isNotEmpty()) {
+                val bundle = DiabloBundle(keywords, false, movieResults)
+                val year = Regex("(?:19|20)\\d{2}").find(movieResults.first().title)?.value?.toIntOrNull()
+                found += newMovieSearchResponse(
+                    name = keywords,
+                    url = bundle.encode(),
+                    type = TvType.Movie,
+                    fix = false
+                ) {
+                    this.year = year
+                    this.quality = qualityFromRelease(movieResults.first().title)
+                }
+            }
+
+            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${results.size} valid, ${movieResults.size} movie releases, ${seriesResults.size} series releases")
             found
         } catch (error: Exception) {
             Log.w(TAG, "DiabloTorrent search failed: " + error.javaClass.simpleName)
@@ -356,50 +365,62 @@ private class DiabloTorrentApi : MainAPI() {
         if (url.startsWith("diablo-episode://")) {
             throw IllegalArgumentException("Select the series first, then open an episode")
         }
-        val result = DiabloResult.fromPluginUrl(url)
-        if (!isSeriesRelease(result.title)) {
+        val bundle = DiabloBundle.decode(url)
+        if (!bundle.series) {
             return@withContext newMovieLoadResponse(
-                name = result.title,
+                name = bundle.queryTitle,
                 url = url,
                 type = TvType.Movie,
                 dataUrl = url
             )
         }
 
-        val torrentBytes = downloadTorrent(result.downloadPath)
-        val preflight = TorrentPreflight.inspect(torrentBytes)
-        val candidates = preflight.files.filter { file ->
-            isVideoFile(file.path) && !isAbove1080p(file.path) && !isSampleFile(file.path)
-        }
-        require(candidates.isNotEmpty()) {
-            "This series torrent has no supported video files at 1080p or below"
+        val grouped = linkedMapOf<Pair<Int, Int>, MutableList<EpisodeCandidate>>()
+        for (result in bundle.results) {
+            try {
+                val preflight = TorrentPreflight.inspect(downloadTorrent(result.downloadPath))
+                val candidates = preflight.files.filter { file ->
+                    isVideoFile(file.path) && !isAbove1080p(file.path) && !isSampleFile(file.path)
+                }
+                val seasonFallback = parseSeasonNumber(result.title) ?: parseEpisodeNumber(result.title)?.season ?: 1
+                candidates.forEachIndexed { index, file ->
+                    val number = parseEpisodeNumber(file.path)
+                        ?: parseEpisodeNumber(result.title)
+                        ?: EpisodeNumber(seasonFallback, index + 1)
+                    val key = number.season to number.episode
+                    grouped.getOrPut(key) { mutableListOf() } += EpisodeCandidate(
+                        result = result,
+                        filePath = file.path,
+                        quality = qualityLabel(result.title + " " + file.path)
+                    )
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Skipping unreadable series torrent: " + error.javaClass.simpleName)
+            }
         }
 
-        val releaseNumber = parseEpisodeNumber(result.title)
-        val seasonFallback = parseSeasonNumber(result.title) ?: releaseNumber?.season ?: 1
-        val episodes = candidates.mapIndexed { index, file ->
-            val number = parseEpisodeNumber(file.path)
-                ?: releaseNumber
-                ?: EpisodeNumber(seasonFallback, index + 1)
-            val episodeTitle = episodeDisplayName(file.path, number)
+        val episodes = grouped.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).map { entry ->
+            val number = EpisodeNumber(entry.key.first, entry.key.second)
+            val firstPath = entry.value.firstOrNull()?.filePath.orEmpty()
+            val episodeTitle = episodeDisplayName(firstPath, number)
             val selection = EpisodeSelection(
-                downloadPath = result.downloadPath,
-                filePath = file.path,
+                candidates = entry.value.distinctBy { it.result.downloadPath to it.filePath },
                 title = episodeTitle,
                 season = number.season,
-                episode = number.episode,
-                quality = qualityLabel(result.title + " " + file.path)
+                episode = number.episode
             )
             this@DiabloTorrentApi.newEpisode(selection.encode(), {
                 name = episodeTitle
                 season = number.season
                 episode = number.episode
             }, false)
-        }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 1 }, { it.name ?: "" }))
+        }
 
-        require(episodes.isNotEmpty()) { "No playable episodes were found in this torrent" }
+        require(episodes.isNotEmpty()) {
+            "No supported episode files were found in the DiabloTorrent results"
+        }
         newTvSeriesLoadResponse(
-            name = cleanSeriesTitle(result.title, result.title),
+            name = bundle.queryTitle,
             url = url,
             type = TvType.TvSeries,
             episodes = episodes
@@ -413,53 +434,84 @@ private class DiabloTorrentApi : MainAPI() {
         callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         val episode = if (data.startsWith("diablo-episode://")) EpisodeSelection.decode(data) else null
-        val result = if (episode == null) DiabloResult.fromPluginUrl(data) else null
-        val downloadPath = episode?.downloadPath ?: result!!.downloadPath
-        val torrentBytes = downloadTorrent(downloadPath)
-
-        // Verify the original private metadata and preserve its exact bytes.
-        val preflight = TorrentPreflight.inspect(torrentBytes)
-        val trackerHost = URI(preflight.announceUrl).host?.lowercase()
-            ?: error("Private torrent has no valid tracker host")
-        require(trackerHost == "diablotorrent.net" || trackerHost.endsWith(".diablotorrent.net")) {
-            "Rejected: torrent announce URL is not a DiabloTorrent tracker"
-        }
-        require(preflight.privateTorrent && preflight.trackerUrls.size == 1) {
-            "Rejected: torrent must be private and use one tracker URL"
-        }
-
-        val engine = EngineHolder.requireEngine()
-        val torrentId = engine.addTorrent(torrentBytes)
-        val videos = engine.files(torrentId).filter { file ->
-            isVideoFile(file.path) && !isAbove1080p(file.path)
-        }
-        val video = if (episode != null) {
-            videos.firstOrNull { it.path == episode.filePath }
-                ?: error("The selected episode file is not available in the verified torrent")
+        val results = if (episode != null) {
+            episode.candidates.map { it.result }.distinctBy { it.downloadPath }
         } else {
-            videos
-                .filterNot { file -> isSampleFile(file.path) }
-                .maxByOrNull { it.size }
-                ?: videos.maxByOrNull { it.size }
-                ?: error("The selected private torrent contains no supported video file at 1080p or below")
+            DiabloBundle.decode(data).results
+        }
+        if (results.isEmpty()) return@withContext false
+
+        val mediaInfo = inspectMediaInfo(results)
+        var published = 0
+        val candidateByPath = episode?.candidates?.associateBy { it.result.downloadPath to it.filePath }.orEmpty()
+
+        for (result in results) {
+            try {
+                val preflight = TorrentPreflight.inspect(downloadTorrent(result.downloadPath))
+                val trackerHost = URI(preflight.announceUrl).host?.lowercase()
+                    ?: error("Private torrent has no valid tracker host")
+                require(trackerHost == "diablotorrent.net" || trackerHost.endsWith(".diablotorrent.net")) {
+                    "Rejected: torrent announce URL is not a DiabloTorrent tracker"
+                }
+                require(preflight.privateTorrent && preflight.trackerUrls.size == 1) {
+                    "Rejected: torrent must be private and use one tracker URL"
+                }
+
+                val info = mediaInfo[result.detailsPath]
+                if (info?.above1080p == true) {
+                    Log.i(TAG, "Skipping NFO-confirmed video above 1080p")
+                    continue
+                }
+
+                val files = preflight.files.filter { file ->
+                    isVideoFile(file.path) && !isAbove1080p(file.path)
+                }
+                val video = if (episode != null) {
+                    val selected = episode.candidates.firstOrNull { it.result.downloadPath == result.downloadPath }
+                    val exactPath = selected?.filePath ?: candidateByPath.entries
+                        .firstOrNull { it.key.first == result.downloadPath }?.key?.second
+                    files.firstOrNull { it.path == exactPath }
+                } else {
+                    files.filterNot { file -> isSampleFile(file.path) }.maxByOrNull { it.size }
+                        ?: files.maxByOrNull { it.size }
+                } ?: continue
+
+                val engine = EngineHolder.requireEngine()
+                val torrentId = engine.addTorrent(downloadTorrent(result.downloadPath))
+                val stream = engine.prepareStream(
+                    torrentId = torrentId,
+                    fileIndex = video.index,
+                    filenameHint = video.path.substringAfterLast('/')
+                )
+                val title = episode?.title ?: result.title
+                val releaseQuality = qualityLabel(result.title + " " + video.path)
+                val technical = info?.label()?.takeIf { it.isNotBlank() }
+                val rate = info?.videoBitrateMbps ?: info?.overallBitrateMbps
+                val networkNote = rate?.let {
+                    if (it > 5.0) " · above 5 Mbps" else " · within 5 Mbps target"
+                }.orEmpty()
+                val metadata = listOfNotNull(
+                    releaseQuality ?: if (info?.height != null) "${info.height}p" else null,
+                    technical,
+                    result.size.takeIf { it.isNotBlank() },
+                    if (result.seeders > 0) "${result.seeders} seeders" else null
+                ).joinToString(" · ")
+                val displayName = listOf(title, metadata).filter { it.isNotBlank() }.joinToString(" — ") + networkNote
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = displayName.ifBlank { title + " — DiabloTorrent" },
+                        url = stream.url
+                    )
+                )
+                published++
+            } catch (error: Exception) {
+                Log.w(TAG, "Skipping torrent source: " + error.javaClass.simpleName)
+            }
         }
 
-        val stream = engine.prepareStream(
-            torrentId = torrentId,
-            fileIndex = video.index,
-            filenameHint = video.path.substringAfterLast('/')
-        )
-        val displayTitle = episode?.title ?: result!!.title
-        val quality = episode?.quality ?: qualityLabel(displayTitle + " " + video.path)
-        callback(
-            newExtractorLink(
-                source = name,
-                name = displayTitle + " — " + (quality ?: "up to 1080p") + " / DiabloTorrent",
-                url = stream.url
-            )
-        )
-        Log.i(TAG, "Private torrent accepted; native loopback stream prepared (" + preflight.infoHash.take(8) + "…)")
-        true
+        Log.i(TAG, "Published ${published} manually selectable DiabloTorrent source(s)")
+        published > 0
     }
 
     private fun downloadTorrent(path: String): ByteArray {
