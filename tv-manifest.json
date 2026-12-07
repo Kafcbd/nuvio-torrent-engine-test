@@ -2,8 +2,8 @@
   {
     "name": "DiabloTorrent — Nuvio TV",
     "internalName": "DiabloTorrentNuvioTV",
-    "description": "Searches DiabloTorrent and streams verified private movie and series torrents through Nuvio's built-in native engine. Supports episode selection and filters out video files above 1080p.",
-    "version": 5,
+    "description": "Searches all matching DiabloTorrent variants and exposes them as manually selectable Nuvio sources. Reads available NFO MediaInfo for resolution and bitrate, with a 1080p maximum.",
+    "version": 6,
     "apiVersion": 1,
     "status": 1,
     "authors": ["Kafcbd"],
