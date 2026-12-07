@@ -42,7 +42,7 @@ private val API_KEY: String by lazy {
 }
 private const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
 private const val MAX_SEARCH_BYTES = 4 * 1024 * 1024
-private const val MAX_RESULTS = 100
+private const val MAX_RESULTS = 25
 private const val VIDEO_EXTENSIONS = ".mkv,.mp4,.m4v,.avi,.webm,.mov,.ts,.m2ts"
 
 @CloudstreamPlugin
@@ -318,43 +318,37 @@ private class DiabloTorrentApi : MainAPI() {
                 )
             }
 
-            // Nuvio's search-based runner intentionally picks one best-matching SearchResponse.
-            // Group every tracker release into that single media response; loadLinks() then
-            // exposes each torrent as a separate, manually selectable source.
-            val seriesResults = results.filter { isSeriesRelease(it.title) }
-            val movieResults = results.filterNot { isSeriesRelease(it.title) }
+            // Nuvio's search-based runner chooses one best matching response by media type.
+            // Publish one exact-title response for each type, each carrying every release. This
+            // lets Nuvio choose Movie vs Series from TMDB metadata while loadLinks exposes all
+            // tracker variants as separate manual choices instead of losing duplicates.
             val found = ArrayList<SearchResponse>(2)
-
-            if (seriesResults.isNotEmpty()) {
-                val bundle = DiabloBundle(keywords, true, seriesResults)
-                val year = Regex("(?:19|20)\\d{2}").find(seriesResults.first().title)?.value?.toIntOrNull()
-                found += newTvSeriesSearchResponse(
-                    name = keywords,
-                    url = bundle.encode(),
-                    type = TvType.TvSeries,
-                    fix = false
-                ) {
-                    this.year = year
-                    this.quality = qualityFromRelease(seriesResults.first().title)
-                }
-            }
-
-            if (movieResults.isNotEmpty()) {
-                val bundle = DiabloBundle(keywords, false, movieResults)
-                val year = Regex("(?:19|20)\\d{2}").find(movieResults.first().title)?.value?.toIntOrNull()
+            if (results.isNotEmpty()) {
+                val year = Regex("(?:19|20)\\d{2}").find(results.first().title)?.value?.toIntOrNull()
+                val movieBundle = DiabloBundle(keywords, false, results)
                 found += newMovieSearchResponse(
                     name = keywords,
-                    url = bundle.encode(),
+                    url = movieBundle.encode(),
                     type = TvType.Movie,
                     fix = false
                 ) {
                     this.year = year
-                    this.quality = qualityFromRelease(movieResults.first().title)
+                    this.quality = qualityFromRelease(results.first().title)
+                }
+
+                val seriesBundle = DiabloBundle(keywords, true, results)
+                found += newTvSeriesSearchResponse(
+                    name = keywords,
+                    url = seriesBundle.encode(),
+                    type = TvType.TvSeries,
+                    fix = false
+                ) {
+                    this.year = year
+                    this.quality = qualityFromRelease(results.first().title)
                 }
             }
 
-            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${results.size} valid, ${movieResults.size} movie releases, ${seriesResults.size} series releases")
-            found
+            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${results.size} valid torrent variants")
         } catch (error: Exception) {
             Log.w(TAG, "DiabloTorrent search failed: " + error.javaClass.simpleName)
             emptyList()
@@ -376,9 +370,11 @@ private class DiabloTorrentApi : MainAPI() {
         }
 
         val grouped = linkedMapOf<Pair<Int, Int>, MutableList<EpisodeCandidate>>()
+        val torrentBytesByPath = downloadTorrents(bundle.results)
         for (result in bundle.results) {
             try {
-                val preflight = TorrentPreflight.inspect(downloadTorrent(result.downloadPath))
+                val torrentBytes = torrentBytesByPath[result.downloadPath] ?: continue
+                val preflight = TorrentPreflight.inspect(torrentBytes)
                 val candidates = preflight.files.filter { file ->
                     isVideoFile(file.path) && !isAbove1080p(file.path) && !isSampleFile(file.path)
                 }
@@ -442,12 +438,13 @@ private class DiabloTorrentApi : MainAPI() {
         if (results.isEmpty()) return@withContext false
 
         val mediaInfo = inspectMediaInfo(results)
+        val torrentBytesByPath = downloadTorrents(results)
         var published = 0
         val candidateByPath = episode?.candidates?.associateBy { it.result.downloadPath to it.filePath }.orEmpty()
 
         for (result in results) {
             try {
-                val torrentBytes = downloadTorrent(result.downloadPath)
+                val torrentBytes = torrentBytesByPath[result.downloadPath] ?: continue
                 val preflight = TorrentPreflight.inspect(torrentBytes)
                 val trackerHost = URI(preflight.announceUrl).host?.lowercase()
                     ?: error("Private torrent has no valid tracker host")
@@ -519,6 +516,46 @@ private class DiabloTorrentApi : MainAPI() {
         require(path.startsWith("/") && !path.startsWith("//")) { "Invalid tracker download path" }
         val encodedPath = URLEncoder.encode(path, "UTF-8")
         return apiGet("$API_BASE?action=download&path=$encodedPath", MAX_TORRENT_BYTES, "application/x-bittorrent")
+    }
+
+    private fun downloadTorrents(results: List<DiabloResult>): Map<String, ByteArray> {
+        val unique = results.distinctBy { it.downloadPath }.take(MAX_RESULTS)
+        if (unique.isEmpty()) return emptyMap()
+        val paths = JSONArray().apply { unique.forEach { put(it.downloadPath) } }
+        val downloaded = linkedMapOf<String, ByteArray>()
+        try {
+            val encodedPaths = URLEncoder.encode(paths.toString(), "UTF-8")
+            val response = apiGet(
+                "$API_BASE?action=downloadBatch&paths=$encodedPaths",
+                MAX_SEARCH_BYTES,
+                "application/json"
+            )
+            val json = JSONObject(String(response, StandardCharsets.UTF_8))
+            val rows = json.optJSONArray("results") ?: JSONArray()
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val path = row.optString("path")
+                val encoded = row.optString("base64")
+                if (path.isNotBlank() && encoded.isNotBlank()) {
+                    val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                    if (bytes.size in 20..MAX_TORRENT_BYTES) downloaded[path] = bytes
+                }
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Batch torrent metadata download failed: " + error.javaClass.simpleName)
+        }
+        // Large or unusual .torrent files omitted by the bounded batch endpoint fall back
+        // to the single-item endpoint, without losing the remaining search results.
+        for (result in unique) {
+            if (result.downloadPath !in downloaded) {
+                try {
+                    downloaded[result.downloadPath] = downloadTorrent(result.downloadPath)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Skipping unavailable torrent metadata: " + error.javaClass.simpleName)
+                }
+            }
+        }
+        return downloaded
     }
 
     private fun inspectMediaInfo(results: List<DiabloResult>): Map<String, MediaInfo> {
