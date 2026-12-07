@@ -447,7 +447,8 @@ private class DiabloTorrentApi : MainAPI() {
 
         for (result in results) {
             try {
-                val preflight = TorrentPreflight.inspect(downloadTorrent(result.downloadPath))
+                val torrentBytes = downloadTorrent(result.downloadPath)
+                val preflight = TorrentPreflight.inspect(torrentBytes)
                 val trackerHost = URI(preflight.announceUrl).host?.lowercase()
                     ?: error("Private torrent has no valid tracker host")
                 require(trackerHost == "diablotorrent.net" || trackerHost.endsWith(".diablotorrent.net")) {
@@ -463,7 +464,9 @@ private class DiabloTorrentApi : MainAPI() {
                     continue
                 }
 
-                val files = preflight.files.filter { file ->
+                val engine = EngineHolder.requireEngine()
+                val torrentId = engine.addTorrent(torrentBytes)
+                val files = engine.files(torrentId).filter { file ->
                     isVideoFile(file.path) && !isAbove1080p(file.path)
                 }
                 val video = if (episode != null) {
@@ -476,8 +479,6 @@ private class DiabloTorrentApi : MainAPI() {
                         ?: files.maxByOrNull { it.size }
                 } ?: continue
 
-                val engine = EngineHolder.requireEngine()
-                val torrentId = engine.addTorrent(downloadTorrent(result.downloadPath))
                 val stream = engine.prepareStream(
                     torrentId = torrentId,
                     fileIndex = video.index,
@@ -518,6 +519,37 @@ private class DiabloTorrentApi : MainAPI() {
         require(path.startsWith("/") && !path.startsWith("//")) { "Invalid tracker download path" }
         val encodedPath = URLEncoder.encode(path, "UTF-8")
         return apiGet("$API_BASE?action=download&path=$encodedPath", MAX_TORRENT_BYTES, "application/x-bittorrent")
+    }
+
+    private fun inspectMediaInfo(results: List<DiabloResult>): Map<String, MediaInfo> {
+        val paths = results.map { it.detailsPath }
+            .filter { it.startsWith("/") && !it.startsWith("//") }
+            .distinct()
+            .take(MAX_RESULTS)
+        if (paths.isEmpty()) return emptyMap()
+        return try {
+            val encodedPaths = URLEncoder.encode(JSONArray(paths).toString(), "UTF-8")
+            val response = apiGet(
+                "$API_BASE?action=inspect&paths=$encodedPaths",
+                MAX_SEARCH_BYTES,
+                "application/json"
+            )
+            val json = JSONObject(String(response, StandardCharsets.UTF_8))
+            val rows = json.optJSONArray("results") ?: return emptyMap()
+            buildMap {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    val path = row.optString("detailsPath")
+                    val nfo = row.optString("nfo")
+                    if (path.isNotBlank() && nfo.isNotBlank()) {
+                        MediaInfo.parse(nfo)?.let { put(path, it) }
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "NFO inspection unavailable: " + error.javaClass.simpleName)
+            emptyMap()
+        }
     }
 
     private fun apiGet(url: String, maximumBytes: Int, accept: String): ByteArray {
