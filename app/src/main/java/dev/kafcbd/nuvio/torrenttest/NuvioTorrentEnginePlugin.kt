@@ -349,7 +349,7 @@ private class DiabloTorrentApi : MainAPI() {
                     fix = false
                 ) {
                     this.year = year
-                    this.quality = qualityFromRelease(results.first().title)
+                    this.quality = qualityFromRelease(rankedResults.first().title)
                 }
             }
 
