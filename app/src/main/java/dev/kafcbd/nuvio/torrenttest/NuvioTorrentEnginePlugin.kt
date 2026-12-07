@@ -907,6 +907,12 @@ private class DiabloTorrentApi : MainAPI() {
         Regex("(?i)season[ ._-]*(\\d{1,2}).{0,12}episode[ ._-]*(\\d{1,3})").find(value)?.let {
             return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
         }
+        Regex("(?i)\\b(\\d{1,2})[ ._-]*evad.{0,12}(\\d{1,3})[ ._-]*resz\\b").find(value)?.let {
+            return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
+        Regex("(?i)\\b(?:episode|epizod|ep)[ ._-]*(\\d{1,3})\\b").find(value)?.let {
+            return EpisodeNumber(1, it.groupValues[1].toInt())
+        }
         return null
     }
 
