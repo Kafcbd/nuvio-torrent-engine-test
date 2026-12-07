@@ -23,6 +23,7 @@ import com.nuvio.engine.NuvioUploadMode
 import dev.kafcbd.nuvio.torrenttest.tv.TorrentPreflight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -100,8 +101,27 @@ private data class DiabloResult(
     val detailsPath: String,
     val seeders: Int,
     val leechers: Int,
-    val size: String
+    val size: String,
+    val nfoWidth: Int? = null,
+    val nfoHeight: Int? = null,
+    val nfoVideoMbps: Double? = null,
+    val nfoOverallMbps: Double? = null,
+    val nfoCodec: String? = null
 ) {
+    fun mediaInfo(): MediaInfo? {
+        if (nfoWidth == null && nfoHeight == null && nfoVideoMbps == null &&
+            nfoOverallMbps == null && nfoCodec == null) return null
+        return MediaInfo(nfoWidth, nfoHeight, nfoVideoMbps, nfoOverallMbps, nfoCodec)
+    }
+
+    fun withMediaInfo(info: MediaInfo?): DiabloResult = copy(
+        nfoWidth = info?.width,
+        nfoHeight = info?.height,
+        nfoVideoMbps = info?.videoBitrateMbps,
+        nfoOverallMbps = info?.overallBitrateMbps,
+        nfoCodec = info?.videoCodec
+    )
+
     fun toJson(): JSONObject = JSONObject()
         .put("title", title)
         .put("downloadPath", downloadPath)
@@ -109,6 +129,11 @@ private data class DiabloResult(
         .put("seeders", seeders)
         .put("leechers", leechers)
         .put("size", size)
+        .put("nfoWidth", nfoWidth ?: JSONObject.NULL)
+        .put("nfoHeight", nfoHeight ?: JSONObject.NULL)
+        .put("nfoVideoMbps", nfoVideoMbps ?: JSONObject.NULL)
+        .put("nfoOverallMbps", nfoOverallMbps ?: JSONObject.NULL)
+        .put("nfoCodec", nfoCodec ?: "")
 
     companion object {
         fun fromJson(json: JSONObject): DiabloResult {
@@ -124,7 +149,12 @@ private data class DiabloResult(
                 detailsPath = details,
                 seeders = json.optInt("seeders"),
                 leechers = json.optInt("leechers"),
-                size = json.optString("size")
+                size = json.optString("size"),
+                nfoWidth = json.optInt("nfoWidth").takeIf { json.has("nfoWidth") && !json.isNull("nfoWidth") && it > 0 },
+                nfoHeight = json.optInt("nfoHeight").takeIf { json.has("nfoHeight") && !json.isNull("nfoHeight") && it > 0 },
+                nfoVideoMbps = json.optDouble("nfoVideoMbps").takeIf { json.has("nfoVideoMbps") && !json.isNull("nfoVideoMbps") },
+                nfoOverallMbps = json.optDouble("nfoOverallMbps").takeIf { json.has("nfoOverallMbps") && !json.isNull("nfoOverallMbps") },
+                nfoCodec = json.optString("nfoCodec").takeIf { it.isNotBlank() }
             )
         }
     }
@@ -434,9 +464,14 @@ private class DiabloTorrentApi : MainAPI() {
             // Inspect the tracker's NFO before ordering results. The ranking is advisory:
             // every eligible release remains available for the user's manual selection.
             val mediaInfoByPath = inspectMediaInfo(results)
-            val rankedResults = results
-                .filter { mediaInfoByPath[it.detailsPath]?.above1080p != true }
-                .sortedByDescending { sourceScore(keywords, it, mediaInfoByPath[it.detailsPath]) }
+            // Preserve each parsed NFO summary in the search bundle so playback does
+            // not repeat the same tracker requests.
+            val enrichedResults = results.map { result ->
+                result.withMediaInfo(mediaInfoByPath[result.detailsPath])
+            }
+            val rankedResults = enrichedResults
+                .filter { it.mediaInfo()?.above1080p != true }
+                .sortedByDescending { sourceScore(keywords, it, it.mediaInfo()) }
 
             // Nuvio's search-based runner chooses one best matching response by media type.
             // Publish one exact-title response for each type, each carrying every release. This
@@ -564,13 +599,18 @@ private class DiabloTorrentApi : MainAPI() {
         }
         if (results.isEmpty()) return@withContext false
 
-        val mediaInfo = inspectMediaInfo(results)
-        val torrentBytesByPath = downloadTorrents(results)
+        // NFO metadata is embedded in the selected search bundle; do not fetch it again
+        // during playback resolution. Keep each candidate isolated from other failures.
+        val mediaInfo = results.mapNotNull { result ->
+            result.mediaInfo()?.let { result.detailsPath to it }
+        }.toMap()
         var published = 0
 
         for ((rankIndex, result) in results.withIndex()) {
+            var stage = "torrent-download"
             try {
-                val torrentBytes = torrentBytesByPath[result.downloadPath] ?: continue
+                val torrentBytes = downloadTorrent(result.downloadPath)
+                stage = "torrent-preflight"
                 val preflight = TorrentPreflight.inspect(torrentBytes)
                 val trackerHost = URI(preflight.announceUrl).host?.lowercase()
                     ?: error("Private torrent has no valid tracker host")
@@ -588,8 +628,10 @@ private class DiabloTorrentApi : MainAPI() {
                 }
 
                 val engine = EngineHolder.requireEngine()
-                val torrentId = engine.addTorrent(torrentBytes)
-                val files = engine.files(torrentId).filter { file ->
+                stage = "engine-add"
+                val torrentId = withTimeout(45_000) { engine.addTorrent(torrentBytes) }
+                stage = "engine-file-list"
+                val files = withTimeout(20_000) { engine.files(torrentId) }.filter { file ->
                     isVideoFile(file.path) && !isAbove1080p(file.path)
                 }
                 val video = if (episode != null) {
@@ -602,11 +644,14 @@ private class DiabloTorrentApi : MainAPI() {
                         ?: files.maxByOrNull { it.size }
                 } ?: continue
 
-                val stream = engine.prepareStream(
-                    torrentId = torrentId,
-                    fileIndex = video.index,
-                    filenameHint = video.path.substringAfterLast('/')
-                )
+                stage = "stream-prepare"
+                val stream = withTimeout(60_000) {
+                    engine.prepareStream(
+                        torrentId = torrentId,
+                        fileIndex = video.index,
+                        filenameHint = video.path.substringAfterLast('/')
+                    )
+                }
                 val title = episode?.title ?: result.title
                 val releaseQuality = qualityLabel(result.title + " " + video.path)
                 val technical = info?.label()?.takeIf { it.isNotBlank() }
@@ -631,7 +676,11 @@ private class DiabloTorrentApi : MainAPI() {
                 )
                 published++
             } catch (error: Exception) {
-                Log.w(TAG, "Skipping torrent source: " + error.javaClass.simpleName)
+                Log.w(
+                    TAG,
+                    "Source ${rankIndex + 1} failed at $stage: ${error.javaClass.simpleName}: " +
+                        (error.message ?: "no details").take(220)
+                )
             }
         }
 
