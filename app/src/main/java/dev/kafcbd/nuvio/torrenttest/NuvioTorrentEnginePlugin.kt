@@ -480,10 +480,9 @@ private class DiabloTorrentApi : MainAPI() {
             // Publish one exact-title response for each type, each carrying every release. This
             // lets Nuvio choose Movie vs Series from TMDB metadata while loadLinks exposes all
             // tracker variants as separate manual choices instead of losing duplicates.
-            val displayTitle = keywords.ifBlank { imdbId ?: rawQuery }
             val found = ArrayList<SearchResponse>(2)
             if (rankedResults.isNotEmpty()) {
-                val movieBundle = DiabloBundle(displayTitle, false, rankedResults)
+                val movieBundle = DiabloBundle(keywords, false, rankedResults)
                 found += newMovieSearchResponse(
                     name = keywords,
                     url = movieBundle.encode(),
@@ -493,7 +492,7 @@ private class DiabloTorrentApi : MainAPI() {
                     this.quality = qualityFromRelease(rankedResults.first().title)
                 }
 
-                val seriesBundle = DiabloBundle(displayTitle, true, rankedResults)
+                val seriesBundle = DiabloBundle(keywords, true, rankedResults)
                 found += newTvSeriesSearchResponse(
                     name = keywords,
                     url = seriesBundle.encode(),
@@ -906,12 +905,6 @@ private class DiabloTorrentApi : MainAPI() {
         }
         Regex("(?i)season[ ._-]*(\\d{1,2}).{0,12}episode[ ._-]*(\\d{1,3})").find(value)?.let {
             return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
-        }
-        Regex("(?i)\\b(\\d{1,2})[ ._-]*evad.{0,12}(\\d{1,3})[ ._-]*resz\\b").find(value)?.let {
-            return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
-        }
-        Regex("(?i)\\b(?:episode|epizod|ep)[ ._-]*(\\d{1,3})\\b").find(value)?.let {
-            return EpisodeNumber(1, it.groupValues[1].toInt())
         }
         return null
     }
