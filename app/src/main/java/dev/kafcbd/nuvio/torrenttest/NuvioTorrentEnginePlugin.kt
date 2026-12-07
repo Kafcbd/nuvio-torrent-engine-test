@@ -318,23 +318,30 @@ private class DiabloTorrentApi : MainAPI() {
                 )
             }
 
+            // Inspect the tracker's NFO before ordering results. The ranking is advisory:
+            // every eligible release remains available for the user's manual selection.
+            val mediaInfoByPath = inspectMediaInfo(results)
+            val rankedResults = results
+                .filter { mediaInfoByPath[it.detailsPath]?.above1080p != true }
+                .sortedByDescending { sourceScore(keywords, it, mediaInfoByPath[it.detailsPath]) }
+
             // Nuvio's search-based runner chooses one best matching response by media type.
             // Publish one exact-title response for each type, each carrying every release. This
             // lets Nuvio choose Movie vs Series from TMDB metadata while loadLinks exposes all
             // tracker variants as separate manual choices instead of losing duplicates.
             val found = ArrayList<SearchResponse>(2)
-            if (results.isNotEmpty()) {
-                val movieBundle = DiabloBundle(keywords, false, results)
+            if (rankedResults.isNotEmpty()) {
+                val movieBundle = DiabloBundle(keywords, false, rankedResults)
                 found += newMovieSearchResponse(
                     name = keywords,
                     url = movieBundle.encode(),
                     type = TvType.Movie,
                     fix = false
                 ) {
-                    this.quality = qualityFromRelease(results.first().title)
+                    this.quality = qualityFromRelease(rankedResults.first().title)
                 }
 
-                val seriesBundle = DiabloBundle(keywords, true, results)
+                val seriesBundle = DiabloBundle(keywords, true, rankedResults)
                 found += newTvSeriesSearchResponse(
                     name = keywords,
                     url = seriesBundle.encode(),
@@ -346,7 +353,7 @@ private class DiabloTorrentApi : MainAPI() {
                 }
             }
 
-            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${results.size} valid torrent variants")
+            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${rankedResults.size} eligible variants ranked with NFO metadata")
             found
         } catch (error: Exception) {
             Log.w(TAG, "DiabloTorrent search failed: " + error.javaClass.simpleName)
@@ -516,6 +523,68 @@ private class DiabloTorrentApi : MainAPI() {
 
         Log.i(TAG, "Published ${published} manually selectable DiabloTorrent source(s)")
         published > 0
+    }
+
+    /**
+     * Advisory 100-point source ranking: title match 25, resolution 20, bitrate 20,
+     * seed availability 20, audio tags 10, and parsed NFO completeness 5.
+     * It never chooses a source or removes 720p releases.
+     */
+    private fun sourceScore(query: String, result: DiabloResult, info: MediaInfo?): Int {
+        val normalize = { value: String ->
+            value.lowercase()
+                .replace(Regex("[^a-z0-9áéíóöőúüű]+"), " ")
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.length > 1 }
+                .toSet()
+        }
+        val queryTokens = normalize(query)
+        val titleTokens = normalize(result.title)
+        val titleScore = if (queryTokens.isEmpty()) 0 else
+            (25.0 * queryTokens.count { it in titleTokens } / queryTokens.size).toInt()
+
+        val height = info?.height ?: when {
+            Regex("(?i)\\b1080p\\b").containsMatchIn(result.title) -> 1080
+            Regex("(?i)\\b720p\\b").containsMatchIn(result.title) -> 720
+            Regex("(?i)\\b(576|540|480|360)p\\b").containsMatchIn(result.title) -> 480
+            else -> null
+        }
+        val resolutionScore = when {
+            height != null && height >= 1000 -> 20
+            height != null && height >= 700 -> 16
+            height != null -> 8
+            else -> 7
+        }
+
+        val rawRate = info?.videoBitrateMbps ?: info?.overallBitrateMbps
+        val bitrateScore = when {
+            rawRate == null -> 5
+            rawRate in 4.0..7.5 -> 20
+            rawRate in 3.0..10.0 -> 17
+            rawRate in 1.5..3.0 -> 12
+            rawRate in 10.0..15.0 -> 12
+            rawRate < 1.5 -> 5
+            else -> 8
+        }.let { if (info?.videoBitrateMbps == null && rawRate != null) (it * 0.75).toInt() else it }
+
+        val seedScore = when {
+            result.seeders >= 11 -> 20
+            result.seeders >= 6 -> 17
+            result.seeders >= 3 -> 13
+            result.seeders == 2 -> 9
+            result.seeders == 1 -> 6
+            else -> 0
+        }
+
+        val lowerTitle = result.title.lowercase()
+        val audioScore = when {
+            Regex("(?i)\\b(atmos|truehd|dts.?hd|dts.?x|eac3|ddp|dd\\+|flac)\\b").containsMatchIn(lowerTitle) -> 10
+            Regex("(?i)\\b(ac3|dd|dts|aac|opus)\\b").containsMatchIn(lowerTitle) -> 7
+            else -> 4
+        }
+        val nfoScore = if (info != null) 5 else 0
+        return titleScore + resolutionScore + bitrateScore + seedScore + audioScore + nfoScore
     }
 
     private fun downloadTorrent(path: String): ByteArray {
