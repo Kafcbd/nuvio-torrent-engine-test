@@ -480,9 +480,10 @@ private class DiabloTorrentApi : MainAPI() {
             // Publish one exact-title response for each type, each carrying every release. This
             // lets Nuvio choose Movie vs Series from TMDB metadata while loadLinks exposes all
             // tracker variants as separate manual choices instead of losing duplicates.
+            val displayTitle = keywords.ifBlank { imdbId ?: rawQuery }
             val found = ArrayList<SearchResponse>(2)
             if (rankedResults.isNotEmpty()) {
-                val movieBundle = DiabloBundle(keywords, false, rankedResults)
+                val movieBundle = DiabloBundle(displayTitle, false, rankedResults)
                 found += newMovieSearchResponse(
                     name = keywords,
                     url = movieBundle.encode(),
@@ -492,7 +493,7 @@ private class DiabloTorrentApi : MainAPI() {
                     this.quality = qualityFromRelease(rankedResults.first().title)
                 }
 
-                val seriesBundle = DiabloBundle(keywords, true, rankedResults)
+                val seriesBundle = DiabloBundle(displayTitle, true, rankedResults)
                 found += newTvSeriesSearchResponse(
                     name = keywords,
                     url = seriesBundle.encode(),
