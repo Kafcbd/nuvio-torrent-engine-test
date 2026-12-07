@@ -62,9 +62,9 @@ jobs:
               dex = source.read("classes.dex")
 
           manifest = {
-              "name": "Nuvio TV Native Engine Test",
+              "name": "DiabloTorrent",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
-              "version": 3,
+              "version": 9,
               "requiresResources": False
           }
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
