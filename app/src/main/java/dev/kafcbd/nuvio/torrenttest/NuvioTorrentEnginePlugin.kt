@@ -23,6 +23,7 @@ import com.nuvio.engine.NuvioUploadMode
 import dev.kafcbd.nuvio.torrenttest.tv.TorrentPreflight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -40,8 +41,8 @@ private val API_KEY: String by lazy {
     String(scrambled.map { (it.toInt() xor 0x5A).toByte() }.toByteArray(), StandardCharsets.UTF_8)
 }
 private const val MAX_TORRENT_BYTES = 4 * 1024 * 1024
-private const val MAX_SEARCH_BYTES = 2 * 1024 * 1024
-private const val MAX_RESULTS = 25
+private const val MAX_SEARCH_BYTES = 4 * 1024 * 1024
+private const val MAX_RESULTS = 100
 private const val VIDEO_EXTENSIONS = ".mkv,.mp4,.m4v,.avi,.webm,.mov,.ts,.m2ts"
 
 @CloudstreamPlugin
@@ -96,35 +97,31 @@ private object EngineHolder {
 private data class DiabloResult(
     val title: String,
     val downloadPath: String,
+    val detailsPath: String,
     val seeders: Int,
     val leechers: Int,
     val size: String
 ) {
-    fun toPluginUrl(): String {
-        val json = JSONObject()
-            .put("title", title)
-            .put("downloadPath", downloadPath)
-            .put("seeders", seeders)
-            .put("leechers", leechers)
-            .put("size", size)
-            .toString()
-        val encoded = Base64.encodeToString(
-            json.toByteArray(StandardCharsets.UTF_8),
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-        )
-        return "diablo://$encoded"
-    }
+    fun toJson(): JSONObject = JSONObject()
+        .put("title", title)
+        .put("downloadPath", downloadPath)
+        .put("detailsPath", detailsPath)
+        .put("seeders", seeders)
+        .put("leechers", leechers)
+        .put("size", size)
 
     companion object {
-        fun fromPluginUrl(value: String): DiabloResult {
-            require(value.startsWith("diablo://")) { "Invalid DiabloTorrent result URL" }
-            val encoded = value.removePrefix("diablo://").substringBefore('?')
-            val json = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8))
+        fun fromJson(json: JSONObject): DiabloResult {
             val path = json.getString("downloadPath")
+            val details = json.optString("detailsPath")
             require(path.startsWith("/") && !path.startsWith("//")) { "Invalid tracker download path" }
+            require(details.isBlank() || (details.startsWith("/") && !details.startsWith("//"))) {
+                "Invalid tracker details path"
+            }
             return DiabloResult(
                 title = json.getString("title"),
                 downloadPath = path,
+                detailsPath = details,
                 seeders = json.optInt("seeders"),
                 leechers = json.optInt("leechers"),
                 size = json.optString("size")
@@ -133,25 +130,84 @@ private data class DiabloResult(
     }
 }
 
-private data class EpisodeSelection(
-    val downloadPath: String,
-    val filePath: String,
-    val title: String,
-    val season: Int,
-    val episode: Int,
-    val quality: String?
+private data class DiabloBundle(
+    val queryTitle: String,
+    val series: Boolean,
+    val results: List<DiabloResult>
 ) {
     fun encode(): String {
         val json = JSONObject()
-            .put("downloadPath", downloadPath)
-            .put("filePath", filePath)
+            .put("queryTitle", queryTitle)
+            .put("series", series)
+            .put("results", JSONArray().apply { results.forEach { put(it.toJson()) } })
+        val encoded = Base64.encodeToString(
+            json.toString().toByteArray(StandardCharsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "diablo-bundle://$encoded"
+    }
+
+    companion object {
+        fun decode(value: String): DiabloBundle {
+            if (value.startsWith("diablo://")) {
+                val encoded = value.removePrefix("diablo://").substringBefore('?')
+                val legacy = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8))
+                return DiabloBundle(
+                    queryTitle = legacy.optString("title"),
+                    series = false,
+                    results = listOf(DiabloResult.fromJson(legacy))
+                )
+            }
+            require(value.startsWith("diablo-bundle://")) { "Invalid DiabloTorrent bundle URL" }
+            val encoded = value.removePrefix("diablo-bundle://").substringBefore('?')
+            val json = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8))
+            val rows = json.optJSONArray("results") ?: JSONArray()
+            val results = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.let(DiabloResult::fromJson) }
+            require(results.isNotEmpty()) { "DiabloTorrent bundle is empty" }
+            return DiabloBundle(json.optString("queryTitle"), json.optBoolean("series"), results)
+        }
+    }
+}
+
+private data class EpisodeCandidate(
+    val result: DiabloResult,
+    val filePath: String,
+    val quality: String?
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("result", result.toJson())
+        .put("filePath", filePath)
+        .put("quality", quality ?: "")
+
+    companion object {
+        fun fromJson(json: JSONObject): EpisodeCandidate {
+            val file = json.getString("filePath")
+            require(file.isNotBlank() && !file.startsWith("/") && !file.split('/').contains("..")) {
+                "Invalid torrent file path"
+            }
+            return EpisodeCandidate(
+                result = DiabloResult.fromJson(json.getJSONObject("result")),
+                filePath = file,
+                quality = json.optString("quality").takeIf { it.isNotBlank() }
+            )
+        }
+    }
+}
+
+private data class EpisodeSelection(
+    val candidates: List<EpisodeCandidate>,
+    val title: String,
+    val season: Int,
+    val episode: Int
+) {
+    fun encode(): String {
+        val json = JSONObject()
             .put("title", title)
             .put("season", season)
             .put("episode", episode)
-            .put("quality", quality ?: "")
-            .toString()
+            .put("candidates", JSONArray().apply { candidates.forEach { put(it.toJson()) } })
         return "diablo-episode://" + Base64.encodeToString(
-            json.toByteArray(StandardCharsets.UTF_8),
+            json.toString().toByteArray(StandardCharsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
     }
@@ -161,20 +217,65 @@ private data class EpisodeSelection(
             require(value.startsWith("diablo-episode://")) { "Invalid DiabloTorrent episode selection" }
             val encoded = value.removePrefix("diablo-episode://")
             val json = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), StandardCharsets.UTF_8))
-            val path = json.getString("downloadPath")
-            val file = json.getString("filePath")
-            require(path.startsWith("/") && !path.startsWith("//")) { "Invalid tracker download path" }
-            require(file.isNotBlank() && !file.startsWith("/") && !file.split('/').contains("..")) {
-                "Invalid torrent file path"
-            }
+            val rows = json.optJSONArray("candidates") ?: JSONArray()
+            val candidates = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.let(EpisodeCandidate::fromJson) }
+            require(candidates.isNotEmpty()) { "Episode has no torrent candidates" }
             return EpisodeSelection(
-                downloadPath = path,
-                filePath = file,
+                candidates = candidates,
                 title = json.optString("title"),
                 season = json.optInt("season", 1),
-                episode = json.optInt("episode", 1),
-                quality = json.optString("quality").takeIf { it.isNotBlank() }
+                episode = json.optInt("episode", 1)
             )
+        }
+    }
+}
+
+private data class MediaInfo(
+    val width: Int?,
+    val height: Int?,
+    val videoBitrateMbps: Double?,
+    val overallBitrateMbps: Double?,
+    val videoCodec: String?
+) {
+    val above1080p: Boolean get() = (width ?: 0) > 1920 || (height ?: 0) > 1080
+    fun label(): String {
+        val resolution = if (width != null && height != null) "${width}x${height}" else null
+        val rate = videoBitrateMbps ?: overallBitrateMbps
+        val rateText = rate?.let { String.format(java.util.Locale.US, "%.1f Mbps", it) }
+        return listOfNotNull(resolution, rateText, videoCodec).joinToString(" · ")
+    }
+
+    companion object {
+        fun parse(nfo: String): MediaInfo? {
+            if (nfo.isBlank()) return null
+            val lines = nfo.replace("\r", "").lines()
+            val videoStart = lines.indexOfFirst { it.trim().equals("Video", true) }
+            val audioStart = if (videoStart >= 0) lines.indexOfFirstFrom(videoStart + 1) { it.trim().equals("Audio", true) } else -1
+            val videoLines = if (videoStart >= 0) lines.subList(videoStart, if (audioStart > videoStart) audioStart else lines.size) else lines
+            fun number(pattern: Regex, source: List<String>): Int? =
+                source.firstNotNullOfOrNull { line -> pattern.find(line)?.groupValues?.getOrNull(1)?.replace(",", "")?.replace(" ", "")?.toIntOrNull() }
+            fun bitrate(source: List<String>): Double? {
+                val regex = Regex("(?i)\\b(?:Bit rate|Bitrate)\\s*:\\s*([0-9][0-9 ,.]*?)\\s*(kb/s|kbit/s|mb/s|mbit/s)")
+                return source.firstNotNullOfOrNull { line ->
+                    val m = regex.find(line) ?: return@firstNotNullOfOrNull null
+                    val value = m.groupValues[1].replace(" ", "").replace(",", "").toDoubleOrNull() ?: return@firstNotNullOfOrNull null
+                    if (m.groupValues[2].lowercase().startsWith("k")) value / 1000.0 else value
+                }
+            }
+            val width = number(Regex("(?i)Width\\s*:\\s*([0-9, ]+)"), videoLines)
+            val height = number(Regex("(?i)Height\\s*:\\s*([0-9, ]+)"), videoLines)
+            val codec = videoLines.firstNotNullOfOrNull { line ->
+                Regex("(?i)(?:Format|Codec ID)\\s*:\\s*(.+)").find(line)?.groupValues?.get(1)?.trim()?.take(40)
+            }
+            val videoRate = bitrate(videoLines)
+            val overallRate = bitrate(lines.filter { it.contains("Overall bit rate", true) })
+            if (width == null && height == null && videoRate == null && overallRate == null && codec == null) return null
+            return MediaInfo(width, height, videoRate, overallRate, codec)
+        }
+
+        private inline fun <T> List<T>.indexOfFirstFrom(start: Int, predicate: (T) -> Boolean): Int {
+            for (i in start until size) if (predicate(this[i])) return i
+            return -1
         }
     }
 }
