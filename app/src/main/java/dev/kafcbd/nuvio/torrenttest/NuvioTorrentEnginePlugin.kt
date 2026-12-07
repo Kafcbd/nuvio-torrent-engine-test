@@ -248,34 +248,146 @@ internal data class MediaInfo(
     companion object {
         fun parse(nfo: String): MediaInfo? {
             if (nfo.isBlank()) return null
-            val lines = nfo.replace("\r", "").lines()
-            val videoStart = lines.indexOfFirst { it.trim().startsWith("Video", true) }
-            val audioStart = if (videoStart >= 0) lines.indexOfFirstFrom(videoStart + 1) { it.trim().startsWith("Audio", true) } else -1
-            val videoLines = if (videoStart >= 0) lines.subList(videoStart, if (audioStart > videoStart) audioStart else lines.size) else lines
-            fun number(pattern: Regex, source: List<String>): Int? =
-                source.firstNotNullOfOrNull { line -> pattern.find(line)?.groupValues?.getOrNull(1)?.replace(",", "")?.replace(" ", "")?.toIntOrNull() }
-            fun bitrate(source: List<String>): Double? {
-                val regex = Regex("(?i)\\b(?:Bit rate|Bitrate)\\s*:\\s*([0-9][0-9 ,.]*?)\\s*(kb/s|kbit/s|mb/s|mbit/s)")
-                return source.firstNotNullOfOrNull { line ->
-                    val m = regex.find(line) ?: return@firstNotNullOfOrNull null
-                    val value = m.groupValues[1].replace(" ", "").replace(",", "").toDoubleOrNull() ?: return@firstNotNullOfOrNull null
-                    if (m.groupValues[2].lowercase().startsWith("k")) value / 1000.0 else value
+
+            // DiabloTorrent NFOs may be plain MediaInfo, custom Hungarian text,
+            // ASCII-art framed releases, or BDInfo reports. Remove only framing
+            // glyphs so the actual field values remain intact.
+            val lines = nfo.replace("\r", "").lines().map { raw ->
+                raw.replace(Regex("^[\\s█▓▒░▀▄│║╔╗╚╝╠╣╬╦╩═]+"), "")
+                    .replace(Regex("[\\s█▓▒░▀▄│║╔╗╚╝╠╣╬╦╩═]+$"), "")
+            }
+            val lowerLines = lines.map { it.lowercase() }
+
+            fun firstMatch(pattern: Regex, source: List<String> = lines): MatchResult? =
+                source.firstNotNullOfOrNull { pattern.find(it) }
+
+            fun parseRate(value: String, unit: String): Double? {
+                val number = value.replace(" ", "").replace(",", ".").toDoubleOrNull() ?: return null
+                return if (unit.lowercase().startsWith("k")) number / 1000.0 else number
+            }
+
+            fun normalizeCodec(raw: String?): String? {
+                if (raw.isNullOrBlank()) return null
+                val value = raw
+                    .replace(Regex("\\s*\\[[^\\]]*\\]"), "")
+                    .replace(Regex("\\s*\\+\\s*$"), "")
+                    .trim()
+                return when {
+                    Regex("(?i)\\b(hevc|h\\.?265|x265)\\b").containsMatchIn(value) -> "HEVC"
+                    Regex("(?i)\\b(vc-?1)\\b").containsMatchIn(value) -> "VC-1"
+                    Regex("(?i)\\b(avc|h\\.?264|x264)\\b").containsMatchIn(value) -> "H.264"
+                    Regex("(?i)\\b(av1)\\b").containsMatchIn(value) -> "AV1"
+                    else -> value.take(40).ifBlank { null }
                 }
             }
-            val width = number(Regex("(?i)Width\\s*:\\s*([0-9, ]+)"), videoLines)
-            val height = number(Regex("(?i)Height\\s*:\\s*([0-9, ]+)"), videoLines)
-            val codec = videoLines.firstNotNullOfOrNull { line ->
-                Regex("(?i)(?:Format|Codec ID)\\s*:\\s*(.+)").find(line)?.groupValues?.get(1)?.trim()?.take(40)
+
+            val firstPlaylist = lowerLines.indexOfFirst { it.contains("playlist report") }
+            val playlistLines = if (firstPlaylist >= 0) {
+                val nextPlaylist = (firstPlaylist + 1 until lines.size)
+                    .firstOrNull { lowerLines[it].contains("playlist report") } ?: lines.size
+                lines.subList(firstPlaylist, nextPlaylist)
+            } else emptyList()
+            val playlistLower = playlistLines.map { it.lowercase() }
+
+            // Prefer the first PLAYLIST REPORT and its first VIDEO stream, as BDInfo
+            // can list several playlists and multiple video streams.
+            val videoSectionStart = playlistLower.indexOfFirst { it.trim() == "video:" || it.trim().startsWith("video:") }
+            val audioSectionStart = if (videoSectionStart >= 0) {
+                (videoSectionStart + 1 until playlistLines.size)
+                    .firstOrNull { playlistLower[it].trim().startsWith("audio:") } ?: playlistLines.size
+            } else -1
+            val bdVideoLines = if (videoSectionStart >= 0) {
+                playlistLines.subList(videoSectionStart + 1, audioSectionStart)
+            } else emptyList()
+            val bdVideoRow = bdVideoLines.firstOrNull { line ->
+                line.isNotBlank() &&
+                    !line.contains("codec", true) &&
+                    !line.trim().matches(Regex("[-= ]+")) &&
+                    Regex("(?i)\\b(?:kbps|mbps)\\b").containsMatchIn(line)
             }
-            val videoRate = bitrate(videoLines)
-            val overallRate = bitrate(lines.filter { it.contains("Overall bit rate", true) })
+
+            val videoStart = lines.indexOfFirst { it.trim().equals("Video", true) || it.trim().startsWith("Video #", true) }
+            val audioStart = if (videoStart >= 0) {
+                (videoStart + 1 until lines.size).firstOrNull {
+                    lines[it].trim().equals("Audio", true) || lines[it].trim().startsWith("Audio #", true)
+                } ?: lines.size
+            } else -1
+            val mediaInfoVideoLines = if (videoStart >= 0) {
+                lines.subList(videoStart, audioStart)
+            } else lines
+
+            val dimensionMatch = firstMatch(Regex("(?i)\\b(\\d{3,4})\\s*[x*×]\\s*(\\d{3,4})\\b"))
+            var width = dimensionMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+            var height = dimensionMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+
+            if (width == null || height == null) {
+                val widthValue = firstMatch(Regex("(?i)\\bWidth\\s*:\\s*([0-9, ]+)"), mediaInfoVideoLines)
+                    ?.groupValues?.getOrNull(1)?.replace(",", "")?.replace(" ", "")?.toIntOrNull()
+                val heightValue = firstMatch(Regex("(?i)\\bHeight\\s*:\\s*([0-9, ]+)"), mediaInfoVideoLines)
+                    ?.groupValues?.getOrNull(1)?.replace(",", "")?.replace(" ", "")?.toIntOrNull()
+                width = width ?: widthValue
+                height = height ?: heightValue
+            }
+
+            if (height == null) {
+                val heightToken = firstMatch(Regex("(?i)\\b(2160|1440|1080|720|576|540|480|360)p\\b"))
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                height = heightToken
+                width = width ?: when (heightToken) {
+                    2160 -> 3840
+                    1440 -> 2560
+                    1080 -> 1920
+                    720 -> 1280
+                    576 -> 1024
+                    540 -> 960
+                    480 -> 854
+                    360 -> 640
+                    else -> null
+                }
+            }
+
+            val explicitCodec = firstMatch(
+                Regex("(?i)(?:Video[ ._-]*codec|Format|Codec ID)\\s*[:.]?\\s*[:.]?\\s*(.+)")
+            )?.groupValues?.getOrNull(1)
+            val bdCodec = bdVideoRow?.let {
+                Regex("(?i)^\\s*\\*?\\s*(.+?)\\s+[0-9][0-9,.]*\\s*(?:kbps|mbps)\\b").find(it)
+                    ?.groupValues?.getOrNull(1)?.replace(Regex("(?i)\\s+Video$"), "")
+            }
+            val fallbackCodec = firstMatch(Regex("(?i)\\b(HEVC|H\\.?265|x265|VC-1|AVC|H\\.?264|x264|AV1)\\b"))
+                ?.groupValues?.getOrNull(1)
+            val codec = normalizeCodec(explicitCodec ?: bdCodec ?: fallbackCodec)
+
+            val customRateLine = firstMatch(
+                Regex("(?i)^(?:Video\\s*)?Bit\\s*rate\\s*[:.]?\\s*[:.]?\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
+            )
+            val legacyRateLine = firstMatch(
+                Regex("(?i)^Ennyi\\s+fem\\s+kellett\\s*[:.]\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
+            )
+            val mediaInfoRateLine = firstMatch(
+                Regex("(?i)\\bBit rate\\s*:\\s*([0-9][0-9 ,.]*?)\\s*(kb/s|kbit/s|mb/s|mbit/s)\\b"),
+                mediaInfoVideoLines
+            )
+            val bdRateLine = bdVideoRow?.let {
+                Regex("(?i)\\b([0-9][0-9,.]*)\\s*(kbps|mbps)\\b").find(it)
+            }
+            val videoRate = when {
+                customRateLine != null -> parseRate(customRateLine.groupValues[1], customRateLine.groupValues[2])
+                legacyRateLine != null -> parseRate(legacyRateLine.groupValues[1], legacyRateLine.groupValues[2])
+                mediaInfoRateLine != null -> parseRate(mediaInfoRateLine.groupValues[1], mediaInfoRateLine.groupValues[2])
+                bdRateLine != null -> parseRate(bdRateLine.groupValues[1], bdRateLine.groupValues[2])
+                else -> null
+            }
+
+            val overallRateLine = firstMatch(
+                Regex("(?i)(?:Total Bitrate|Overall bit rate)\\s*:\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b"),
+                playlistLines.ifEmpty { lines }
+            )
+            val overallRate = overallRateLine?.let {
+                parseRate(it.groupValues[1], it.groupValues[2])
+            }
+
             if (width == null && height == null && videoRate == null && overallRate == null && codec == null) return null
             return MediaInfo(width, height, videoRate, overallRate, codec)
-        }
-
-        private inline fun <T> List<T>.indexOfFirstFrom(start: Int, predicate: (T) -> Boolean): Int {
-            for (i in start until size) if (predicate(this[i])) return i
-            return -1
         }
     }
 }
@@ -283,7 +395,7 @@ internal data class MediaInfo(
 private data class EpisodeNumber(val season: Int, val episode: Int)
 
 private class DiabloTorrentApi : MainAPI() {
-    override var name = "DiabloTorrent — Nuvio TV"
+    override var name = "DiabloTorrent"
     override var mainUrl = "https://diablotorrent.net"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
@@ -506,7 +618,7 @@ private class DiabloTorrentApi : MainAPI() {
                     releaseQuality ?: if (info?.height != null) "${info.height}p" else null,
                     technical,
                     result.size.takeIf { it.isNotBlank() },
-                    if (result.seeders > 0) "${result.seeders} seeders" else null
+                    if (result.seeders > 0 || result.leechers > 0) "S ${result.seeders} · L ${result.leechers}" else null
                 ).joinToString(" · ")
                 val displayName = listOf(title, metadata).filter { it.isNotBlank() }.joinToString(" — ") + networkNote
                 callback(
