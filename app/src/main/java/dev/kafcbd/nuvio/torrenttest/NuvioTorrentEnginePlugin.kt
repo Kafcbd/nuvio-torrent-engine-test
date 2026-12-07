@@ -502,6 +502,7 @@ private class DiabloTorrentApi : MainAPI() {
                     if (it > 5.0) " · above 5 Mbps" else " · within 5 Mbps target"
                 }.orEmpty()
                 val metadata = listOfNotNull(
+                    "Ajánlás #${rankIndex + 1}",
                     releaseQuality ?: if (info?.height != null) "${info.height}p" else null,
                     technical,
                     result.size.takeIf { it.isNotBlank() },
