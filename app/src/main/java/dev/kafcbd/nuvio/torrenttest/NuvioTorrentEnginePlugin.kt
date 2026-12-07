@@ -349,6 +349,7 @@ private class DiabloTorrentApi : MainAPI() {
             }
 
             Log.i(TAG, "Tracker search: ${rows.length()} raw, ${results.size} valid torrent variants")
+            found
         } catch (error: Exception) {
             Log.w(TAG, "DiabloTorrent search failed: " + error.javaClass.simpleName)
             emptyList()
