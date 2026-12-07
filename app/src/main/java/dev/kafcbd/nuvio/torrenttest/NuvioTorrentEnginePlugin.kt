@@ -455,7 +455,7 @@ private class DiabloTorrentApi : MainAPI() {
         val torrentBytesByPath = downloadTorrents(results)
         var published = 0
 
-        for (result in results) {
+        for ((rankIndex, result) in results.withIndex()) {
             try {
                 val torrentBytes = torrentBytesByPath[result.downloadPath] ?: continue
                 val preflight = TorrentPreflight.inspect(torrentBytes)
