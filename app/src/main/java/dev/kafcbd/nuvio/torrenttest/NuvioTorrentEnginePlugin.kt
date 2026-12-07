@@ -431,15 +431,18 @@ private class DiabloTorrentApi : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override suspend fun search(query: String): List<SearchResponse> = withContext(Dispatchers.IO) {
-        val keywords = query.trim().take(160)
-        if (keywords.isBlank()) return@withContext emptyList()
+        val rawQuery = query.trim().take(200)
+        val imdbId = Regex("(?i)\\btt\\d{5,12}\\b").find(rawQuery)?.value
+        val keywords = rawQuery.replace(Regex("(?i)\\btt\\d{5,12}\\b"), "").trim().take(160)
+        if (keywords.isBlank() && imdbId.isNullOrBlank()) return@withContext emptyList()
 
         try {
-            val response = apiGet(
-                "$API_BASE?action=search&q=" + URLEncoder.encode(keywords, "UTF-8"),
-                MAX_SEARCH_BYTES,
-                "application/json"
-            )
+            val searchUrl = buildString {
+                append("$API_BASE?action=search")
+                if (keywords.isNotBlank()) append("&q=").append(URLEncoder.encode(keywords, "UTF-8"))
+                if (!imdbId.isNullOrBlank()) append("&imdb=").append(URLEncoder.encode(imdbId, "UTF-8"))
+            }
+            val response = apiGet(searchUrl, MAX_SEARCH_BYTES, "application/json")
             val json = JSONObject(String(response, StandardCharsets.UTF_8))
             val rows = json.optJSONArray("results") ?: return@withContext emptyList()
             val results = ArrayList<DiabloResult>(minOf(rows.length(), MAX_RESULTS))
@@ -471,7 +474,7 @@ private class DiabloTorrentApi : MainAPI() {
             }
             val rankedResults = enrichedResults
                 .filter { it.mediaInfo()?.above1080p != true }
-                .sortedByDescending { sourceScore(keywords, it, it.mediaInfo()) }
+                .sortedByDescending { sourceScore(keywords.ifBlank { imdbId.orEmpty() }, it, it.mediaInfo()) }
 
             // Nuvio's search-based runner chooses one best matching response by media type.
             // Publish one exact-title response for each type, each carrying every release. This
@@ -501,7 +504,7 @@ private class DiabloTorrentApi : MainAPI() {
                 }
             }
 
-            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${rankedResults.size} eligible variants ranked with NFO metadata")
+            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${rankedResults.size} eligible variants; IMDb filter=${!imdbId.isNullOrBlank()}")
             found
         } catch (error: Exception) {
             Log.w(TAG, "DiabloTorrent search failed: " + error.javaClass.simpleName)
