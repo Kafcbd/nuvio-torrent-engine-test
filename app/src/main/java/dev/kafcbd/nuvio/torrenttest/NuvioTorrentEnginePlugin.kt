@@ -347,7 +347,8 @@ internal data class MediaInfo(
             }
 
             val explicitCodec = firstMatch(
-                Regex("(?i)(?:Video[ ._-]*codec|Format|Codec ID)[ ._:-]*\\s*(.+)")
+                Regex("(?i)(?:Video[ ._-]*codec|Format|Codec ID)[ ._:-]*\\s*(.+)"),
+                mediaInfoVideoLines
             )?.groupValues?.getOrNull(1)
             val bdCodec = bdVideoRow?.let {
                 Regex("(?i)^\\s*\\*?\\s*(.+?)\\s+[0-9][0-9,.]*\\s*(?:kbps|mbps)\\b").find(it)
