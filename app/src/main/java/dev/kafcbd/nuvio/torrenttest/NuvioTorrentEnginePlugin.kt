@@ -347,7 +347,7 @@ internal data class MediaInfo(
             }
 
             val explicitCodec = firstMatch(
-                Regex("(?i)(?:Video[ ._-]*codec|Format|Codec ID)\\s*[:.]?\\s*[:.]?\\s*(.+)")
+                Regex("(?i)(?:Video[ ._-]*codec|Format|Codec ID)[ ._:-]*\\s*(.+)")
             )?.groupValues?.getOrNull(1)
             val bdCodec = bdVideoRow?.let {
                 Regex("(?i)^\\s*\\*?\\s*(.+?)\\s+[0-9][0-9,.]*\\s*(?:kbps|mbps)\\b").find(it)
@@ -358,7 +358,7 @@ internal data class MediaInfo(
             val codec = normalizeCodec(explicitCodec ?: bdCodec ?: fallbackCodec)
 
             val customRateLine = firstMatch(
-                Regex("(?i)^(?:Video\\s*)?Bit\\s*rate\\s*[:.]?\\s*[:.]?\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
+                Regex("(?i)^(?:Video\\s*)?Bit\\s*rate[ ._:-]*\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
             )
             val legacyRateLine = firstMatch(
                 Regex("(?i)^Ennyi\\s+fem\\s+kellett\\s*[:.]\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
