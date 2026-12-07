@@ -379,10 +379,18 @@ private class DiabloTorrentApi : MainAPI() {
                 val candidates = preflight.files.filter { file ->
                     isVideoFile(file.path) && !isAbove1080p(file.path) && !isSampleFile(file.path)
                 }
-                val seasonFallback = parseSeasonNumber(result.title) ?: parseEpisodeNumber(result.title)?.season ?: 1
+                val releaseEpisode = parseEpisodeNumber(result.title)
+                val releaseSeason = parseSeasonNumber(result.title)
+                val looksLikeSeasonPack = candidates.size > 1 &&
+                    (Regex("(?i)\\b(complete|full|season|series)\\b").containsMatchIn(result.title) || releaseSeason != null)
+                if (releaseEpisode == null && releaseSeason == null && !looksLikeSeasonPack &&
+                    candidates.none { parseEpisodeNumber(it.path) != null }) {
+                    continue
+                }
+                val seasonFallback = releaseSeason ?: releaseEpisode?.season ?: 1
                 candidates.forEachIndexed { index, file ->
                     val number = parseEpisodeNumber(file.path)
-                        ?: parseEpisodeNumber(result.title)
+                        ?: releaseEpisode
                         ?: EpisodeNumber(seasonFallback, index + 1)
                     val key = number.season to number.episode
                     grouped.getOrPut(key) { mutableListOf() } += EpisodeCandidate(
