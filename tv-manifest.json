@@ -2,8 +2,8 @@
   {
     "name": "DiabloTorrent",
     "internalName": "DiabloTorrent",
-    "description": "Searches DiabloTorrent by title or IMDb ID; logs API endpoint, HTTP status, and raw/filtered result counts without exposing credentials; preserves NFO metadata for every source and excludes only NFO-confirmed resolutions above 1080p.",
-    "version": 11,
+    "description": "Uses Nuvio TMDB metadata and IMDb IDs as the primary DiabloTorrent lookup for movies and series, falls back to title search, resolves exact requested season/episode files from individual releases and season packs, preserves NFO metadata, and excludes only NFO-confirmed resolutions above 1080p.",
+    "version": 12,
     "apiVersion": 1,
     "status": 1,
     "authors": [
