@@ -2,7 +2,7 @@ name: Build Nuvio DEX plugin
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/diablotorrent-mobile-plugin]
     paths-ignore:
       - 'dist/**'
   workflow_dispatch:
@@ -34,12 +34,12 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Download Nuvio 1.1.0-beta.5 engine AAR
+      - name: Download Nuvio engine AAR matching app/build.gradle.kts (0.1.7)
         run: |
           mkdir -p app/libs
           curl --fail --location --silent --show-error \
-            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.4.aar" \
-            --output app/libs/lib-nuvio-engine-android-0.1.4.aar
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.2.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.7.aar
           test -s app/libs/lib-nuvio-engine-android-0.1.4.aar
 
       - uses: gradle/actions/setup-gradle@v4
@@ -64,7 +64,7 @@ jobs:
           manifest = {
               "name": "Nuvio Torrent Engine Test",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
-              "version": 1,
+              "version": 13,
               "requiresResources": False
           }
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
@@ -84,10 +84,10 @@ jobs:
       - name: Publish DEX to raw GitHub
         run: |
           mkdir -p dist
-          cp nuvio-torrent-engine-test.cs3 dist/nuvio-torrent-engine-test.cs3
+          mkdir -p dist/tv\n          cp nuvio-torrent-engine-test.cs3 dist/tv/nuvio-torrent-engine-test.cs3
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dist/nuvio-torrent-engine-test.cs3
+          git add dist/tv/nuvio-torrent-engine-test.cs3
           if ! git diff --cached --quiet; then
             git commit -m "chore: publish raw DEX artifact"
             git push
@@ -96,7 +96,7 @@ jobs:
       - name: Verify published raw artifact
         run: |
           set -euo pipefail
-          url="https://raw.githubusercontent.com/${{ github.repository }}/main/dist/nuvio-torrent-engine-test.cs3"
+          url="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}/dist/tv/nuvio-torrent-engine-test.cs3"
           for attempt in 1 2 3 4 5; do
             if curl --fail --location --silent --show-error "$url" --output downloaded.cs3; then
               break
