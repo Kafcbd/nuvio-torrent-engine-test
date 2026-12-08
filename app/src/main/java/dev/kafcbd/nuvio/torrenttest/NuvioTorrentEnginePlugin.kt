@@ -480,7 +480,6 @@ private class DiabloTorrentApi : MainAPI() {
 
             val results = ArrayList<DiabloResult>(minOf(rows.length(), MAX_RESULTS))
             var invalidRows = 0
-            var titleResolutionFiltered = 0
             for (index in 0 until minOf(rows.length(), MAX_RESULTS)) {
                 val row = rows.optJSONObject(index)
                 if (row == null) {
@@ -508,7 +507,7 @@ private class DiabloTorrentApi : MainAPI() {
             Log.i(
                 TAG,
                 "Search rows before NFO: raw=$rawCount, parsed=${results.size}, invalid=$invalidRows, " +
-                    "title-only-resolution-filtered=$titleResolutionFiltered"
+                    "title-only-resolution-filtered=0 (filename-only filter disabled)"
             )
 
             // Inspect every parsed source's NFO before ranking; NFO metadata is retained for every result.
@@ -560,9 +559,7 @@ private class DiabloTorrentApi : MainAPI() {
             )
             found
         } catch (error: Exception) {
-            val message = (error.message ?: error.javaClass.simpleName)
-                .replace(Regex("(?i)(authorization:\\s*bearer\\s+)\\S+"), "$1[REDACTED]")
-                .take(240)
+            val message = (error.message ?: error.javaClass.simpleName).take(240)
             Log.e(TAG, "Search failed: endpoint=$safeEndpoint; reason=$message", error)
             emptyList()
         }
