@@ -84,7 +84,8 @@ jobs:
       - name: Publish DEX to raw GitHub
         run: |
           mkdir -p dist
-          mkdir -p dist/tv\n          cp nuvio-torrent-engine-test.cs3 dist/tv/nuvio-torrent-engine-test.cs3
+          mkdir -p dist/tv
+          cp nuvio-torrent-engine-test.cs3 dist/tv/nuvio-torrent-engine-test.cs3
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add dist/tv/nuvio-torrent-engine-test.cs3
