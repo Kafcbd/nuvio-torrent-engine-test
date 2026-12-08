@@ -91,7 +91,25 @@ jobs:
           git add dist/tv/nuvio-torrent-engine-test.cs3
           if ! git diff --cached --quiet; then
             git commit -m "chore: publish raw DEX artifact"
-            git push
+            for attempt in 1 2 3 4 5; do
+              if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+                break
+              fi
+
+              echo "Push rejected; syncing with origin/${GITHUB_REF_NAME} (attempt ${attempt}/5)."
+              git fetch origin "${GITHUB_REF_NAME}"
+              if ! git rebase "origin/${GITHUB_REF_NAME}"; then
+                git rebase --abort
+                git reset --mixed "origin/${GITHUB_REF_NAME}"
+                git add dist/tv/nuvio-torrent-engine-test.cs3
+                if ! git diff --cached --quiet; then
+                  git commit -m "chore: republish raw DEX artifact after branch sync"
+                fi
+              fi
+            done
+
+            git fetch origin "${GITHUB_REF_NAME}"
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "origin/${GITHUB_REF_NAME}")"
           fi
 
       - name: Verify published raw artifact
