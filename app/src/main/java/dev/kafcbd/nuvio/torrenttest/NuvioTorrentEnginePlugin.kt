@@ -112,7 +112,8 @@ private data class DiabloResult(
 ) {
     fun mediaInfo(): MediaInfo? {
         if (nfoWidth == null && nfoHeight == null && nfoVideoMbps == null &&
-            nfoOverallMbps == null && nfoCodec == null) return null
+            nfoOverallMbps == null && nfoCodec == null &&
+            nfoAudioTracks == null && nfoSubtitleTracks == null) return null
         return MediaInfo(nfoWidth, nfoHeight, nfoVideoMbps, nfoOverallMbps, nfoCodec, nfoAudioTracks, nfoSubtitleTracks)
     }
 
