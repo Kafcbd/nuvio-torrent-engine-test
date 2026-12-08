@@ -61,10 +61,13 @@ jobs:
           with zipfile.ZipFile(apk) as source:
               dex = source.read("classes.dex")
 
+          published_manifest = json.loads(Path("tv-manifest.json").read_text())
+          if not published_manifest or published_manifest[0].get("name") != "DiabloTorrent":
+              raise SystemExit("tv-manifest.json does not describe the DiabloTorrent plugin")
           manifest = {
               "name": "DiabloTorrent",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
-              "version": 9,
+              "version": int(published_manifest[0]["version"]),
               "requiresResources": False
           }
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
