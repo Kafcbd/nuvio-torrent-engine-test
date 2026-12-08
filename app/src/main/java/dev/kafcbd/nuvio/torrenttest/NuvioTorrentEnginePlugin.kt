@@ -434,57 +434,106 @@ private class DiabloTorrentApi : MainAPI() {
         val rawQuery = query.trim().take(200)
         val imdbId = Regex("(?i)\\btt\\d{5,12}\\b").find(rawQuery)?.value
         val keywords = rawQuery.replace(Regex("(?i)\\btt\\d{5,12}\\b"), "").trim().take(160)
-        if (keywords.isBlank() && imdbId.isNullOrBlank()) return@withContext emptyList()
+        val displayTitle = keywords.ifBlank { imdbId ?: rawQuery }
+        if (keywords.isBlank() && imdbId.isNullOrBlank()) {
+            Log.w(TAG, "Search skipped: empty title and IMDb ID")
+            return@withContext emptyList()
+        }
+
+        val searchUrl = buildString {
+            append("$API_BASE?action=search")
+            if (keywords.isNotBlank()) append("&q=").append(URLEncoder.encode(keywords, "UTF-8"))
+            if (!imdbId.isNullOrBlank()) append("&imdb=").append(URLEncoder.encode(imdbId, "UTF-8"))
+        }
+        val safeEndpoint = runCatching {
+            val parsed = URL(searchUrl)
+            parsed.path + parsed.query?.let { "?$it" }.orEmpty()
+        }.getOrDefault("/api/diablotorrent?action=search")
 
         try {
-            val searchUrl = buildString {
-                append("$API_BASE?action=search")
-                if (keywords.isNotBlank()) append("&q=").append(URLEncoder.encode(keywords, "UTF-8"))
-                if (!imdbId.isNullOrBlank()) append("&imdb=").append(URLEncoder.encode(imdbId, "UTF-8"))
+            Log.i(TAG, "Search request: GET $safeEndpoint; auth=Bearer [REDACTED]")
+            val response = apiGetResponse(searchUrl, MAX_SEARCH_BYTES, "application/json")
+            Log.i(TAG, "Search HTTP status: ${response.statusCode}; endpoint=$safeEndpoint")
+            if (response.statusCode !in 200..299) {
+                val errorJson = runCatching {
+                    JSONObject(String(response.body, StandardCharsets.UTF_8))
+                }.getOrNull()
+                val serverMessage = errorJson?.optString("detail")?.takeIf { it.isNotBlank() }
+                    ?: errorJson?.optString("error")?.takeIf { it.isNotBlank() }
+                throw IllegalStateException(
+                    "DiabloTorrent API HTTP ${response.statusCode}" +
+                        (serverMessage?.let { ": ${it.take(180)}" } ?: "")
+                )
             }
-            val response = apiGet(searchUrl, MAX_SEARCH_BYTES, "application/json")
-            val json = JSONObject(String(response, StandardCharsets.UTF_8))
-            val rows = json.optJSONArray("results") ?: return@withContext emptyList()
-            val results = ArrayList<DiabloResult>(minOf(rows.length(), MAX_RESULTS))
 
+            val json = JSONObject(String(response.body, StandardCharsets.UTF_8))
+            val rows = json.optJSONArray("results")
+            val declaredCount = json.optInt("count", rows?.length() ?: 0)
+            val rawCount = rows?.length() ?: 0
+            Log.i(TAG, "Search JSON counts: declared=$declaredCount, resultsArray=$rawCount")
+
+            if (rows == null) {
+                throw IllegalStateException(
+                    "DiabloTorrent API response is missing 'results' array (HTTP ${response.statusCode})"
+                )
+            }
+
+            val results = ArrayList<DiabloResult>(minOf(rows.length(), MAX_RESULTS))
+            var invalidRows = 0
+            var titleResolutionFiltered = 0
             for (index in 0 until minOf(rows.length(), MAX_RESULTS)) {
-                val row = rows.optJSONObject(index) ?: continue
-                val title = row.optString("title").trim()
-                val path = row.optString("downloadPath")
-                val details = row.optString("detailsPath")
-                if (title.isBlank() || !path.startsWith("/") || path.startsWith("//")) continue
-                if (isAbove1080p(title)) continue
+                val row = rows.optJSONObject(index)
+                if (row == null) {
+                    invalidRows++
+                    continue
+                }
+                val title = row.optString("title", "").trim()
+                val path = row.optString("downloadPath", "")
+                val details = row.optString("detailsPath", "")
+                if (title.isBlank() || !path.startsWith("/") || path.startsWith("//")) {
+                    invalidRows++
+                    continue
+                }
+                // Do not reject a release solely because its filename contains a resolution token.
+                // NFO MediaInfo is the authoritative source for the confirmed >1080p exclusion.
                 results += DiabloResult(
                     title = title,
                     downloadPath = path,
                     detailsPath = details.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "",
-                    seeders = row.optInt("seeders"),
-                    leechers = row.optInt("leechers"),
-                    size = row.optString("size")
+                    seeders = row.optInt("seeders", 0),
+                    leechers = row.optInt("leechers", 0),
+                    size = row.optString("size", "")
                 )
             }
+            Log.i(
+                TAG,
+                "Search rows before NFO: raw=$rawCount, parsed=${results.size}, invalid=$invalidRows, " +
+                    "title-only-resolution-filtered=$titleResolutionFiltered"
+            )
 
-            // Inspect the tracker's NFO before ordering results. The ranking is advisory:
-            // every eligible release remains available for the user's manual selection.
+            // Inspect every parsed source's NFO before ranking; NFO metadata is retained for every result.
             val mediaInfoByPath = inspectMediaInfo(results)
-            // Preserve each parsed NFO summary in the search bundle so playback does
-            // not repeat the same tracker requests.
             val enrichedResults = results.map { result ->
                 result.withMediaInfo(mediaInfoByPath[result.detailsPath])
             }
+            val confirmedAbove1080p = enrichedResults.count { it.mediaInfo()?.above1080p == true }
             val rankedResults = enrichedResults
                 .filter { it.mediaInfo()?.above1080p != true }
-                .sortedByDescending { sourceScore(keywords.ifBlank { imdbId.orEmpty() }, it, it.mediaInfo()) }
+                .sortedByDescending {
+                    sourceScore(displayTitle, it, it.mediaInfo())
+                }
 
-            // Nuvio's search-based runner chooses one best matching response by media type.
-            // Publish one exact-title response for each type, each carrying every release. This
-            // lets Nuvio choose Movie vs Series from TMDB metadata while loadLinks exposes all
-            // tracker variants as separate manual choices instead of losing duplicates.
+            Log.i(
+                TAG,
+                "Search filtering: raw=$rawCount, parsed=${results.size}, " +
+                    "confirmedAbove1080p=$confirmedAbove1080p, final=${rankedResults.size}"
+            )
+
             val found = ArrayList<SearchResponse>(2)
             if (rankedResults.isNotEmpty()) {
-                val movieBundle = DiabloBundle(keywords, false, rankedResults)
+                val movieBundle = DiabloBundle(displayTitle, false, rankedResults)
                 found += newMovieSearchResponse(
-                    name = keywords,
+                    name = displayTitle,
                     url = movieBundle.encode(),
                     type = TvType.Movie,
                     fix = false
@@ -492,9 +541,9 @@ private class DiabloTorrentApi : MainAPI() {
                     this.quality = qualityFromRelease(rankedResults.first().title)
                 }
 
-                val seriesBundle = DiabloBundle(keywords, true, rankedResults)
+                val seriesBundle = DiabloBundle(displayTitle, true, rankedResults)
                 found += newTvSeriesSearchResponse(
-                    name = keywords,
+                    name = displayTitle,
                     url = seriesBundle.encode(),
                     type = TvType.TvSeries,
                     fix = false
@@ -504,10 +553,17 @@ private class DiabloTorrentApi : MainAPI() {
                 }
             }
 
-            Log.i(TAG, "Tracker search: ${rows.length()} raw, ${rankedResults.size} eligible variants; IMDb filter=${!imdbId.isNullOrBlank()}")
+            Log.i(
+                TAG,
+                "Search complete: endpoint=$safeEndpoint; HTTP=${response.statusCode}; " +
+                    "raw=$rawCount; parsed=${results.size}; final=${rankedResults.size}; responses=${found.size}"
+            )
             found
         } catch (error: Exception) {
-            Log.w(TAG, "DiabloTorrent search failed: " + error.javaClass.simpleName)
+            val message = (error.message ?: error.javaClass.simpleName)
+                .replace(Regex("(?i)(authorization:\\s*bearer\\s+)\\S+"), "$1[REDACTED]")
+                .take(240)
+            Log.e(TAG, "Search failed: endpoint=$safeEndpoint; reason=$message", error)
             emptyList()
         }
     }
@@ -830,7 +886,19 @@ private class DiabloTorrentApi : MainAPI() {
         }
     }
 
+    private data class ApiHttpResponse(val statusCode: Int, val body: ByteArray)
+
     private fun apiGet(url: String, maximumBytes: Int, accept: String): ByteArray {
+        val response = apiGetResponse(url, maximumBytes, accept)
+        if (response.statusCode !in 200..299) {
+            val reason = if (response.statusCode == 401) "API authorization failed (HTTP 401)"
+                else "DiabloTorrent API returned HTTP ${response.statusCode}"
+            throw IllegalStateException(reason)
+        }
+        return response.body
+    }
+
+    private fun apiGetResponse(url: String, maximumBytes: Int, accept: String): ApiHttpResponse {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 35_000
@@ -842,26 +910,25 @@ private class DiabloTorrentApi : MainAPI() {
         }
         try {
             val status = connection.responseCode
-            if (status !in 200..299) {
-                val reason = if (status == 401) "API authorization failed" else "DiabloTorrent API returned HTTP $status"
-                throw IllegalStateException(reason)
-            }
-            require(connection.contentLengthLong <= maximumBytes) {
+            require(connection.contentLengthLong <= maximumBytes || connection.contentLengthLong < 0) {
                 "DiabloTorrent response exceeds the safety limit"
             }
             val output = ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    require(output.size() + count <= maximumBytes) {
-                        "DiabloTorrent response exceeds the safety limit"
+            val input = if (status in 200..299) connection.inputStream else connection.errorStream
+            if (input != null) {
+                input.use { stream ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = stream.read(buffer)
+                        if (count < 0) break
+                        require(output.size() + count <= maximumBytes) {
+                            "DiabloTorrent response exceeds the safety limit"
+                        }
+                        output.write(buffer, 0, count)
                     }
-                    output.write(buffer, 0, count)
                 }
             }
-            return output.toByteArray()
+            return ApiHttpResponse(status, output.toByteArray())
         } finally {
             connection.disconnect()
         }
