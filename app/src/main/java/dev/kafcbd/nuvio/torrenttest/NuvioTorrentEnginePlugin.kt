@@ -432,7 +432,9 @@ private class DiabloTorrentApi : TmdbProvider() {
     override val useMetaLoadResponse = true
 
     override suspend fun search(query: String): List<SearchResponse> = withContext(Dispatchers.IO) {
-        val rawQuery = query.trim().take(200)
+        val requestedSeries = query.startsWith("__series__:")
+        val requestedMovie = query.startsWith("__movie__:")
+        val rawQuery = query.removePrefix("__series__:").removePrefix("__movie__:").trim().take(200)
         val imdbId = Regex("(?i)\\btt\\d{5,12}\\b").find(rawQuery)?.value
         val keywords = rawQuery.replace(Regex("(?i)\\btt\\d{5,12}\\b"), "").trim().take(160)
         val displayTitle = keywords.ifBlank { imdbId ?: rawQuery }
@@ -529,27 +531,33 @@ private class DiabloTorrentApi : TmdbProvider() {
                     "confirmedAbove1080p=$confirmedAbove1080p, final=${rankedResults.size}"
             )
 
-            val found = ArrayList<SearchResponse>(2)
+            val found = ArrayList<SearchResponse>(1)
             if (rankedResults.isNotEmpty()) {
-                val movieBundle = DiabloBundle(displayTitle, false, rankedResults)
-                found += newMovieSearchResponse(
-                    name = displayTitle,
-                    url = movieBundle.encode(),
-                    type = TvType.Movie,
-                    fix = false
-                ) {
-                    this.quality = qualityFromRelease(rankedResults.first().title)
-                }
-
-                val seriesBundle = DiabloBundle(displayTitle, true, rankedResults)
-                found += newTvSeriesSearchResponse(
-                    name = displayTitle,
-                    url = seriesBundle.encode(),
-                    type = TvType.TvSeries,
-                    fix = false
-                ) {
-                    this.year = year
-                    this.quality = qualityFromRelease(rankedResults.first().title)
+                val inferredSeries = rankedResults.any { isSeriesRelease(it.title) } ||
+                    rankedResults.any { result -> Regex("(?i)\\bS\\d{1,2}E\\d{1,3}\\b|\\b\\d{1,2}x\\d{1,3}\\b").containsMatchIn(result.title) }
+                val asSeries = requestedSeries || (!requestedMovie && inferredSeries)
+                if (asSeries) {
+                    val seriesResults = rankedResults.filter { isSeriesRelease(it.title) || !inferredSeries }
+                    val seriesBundle = DiabloBundle(displayTitle, true, seriesResults.ifEmpty { rankedResults })
+                    found += newTvSeriesSearchResponse(
+                        name = displayTitle,
+                        url = seriesBundle.encode(),
+                        type = TvType.TvSeries,
+                        fix = false
+                    ) {
+                        this.year = year
+                        this.quality = qualityFromRelease(rankedResults.first().title)
+                    }
+                } else {
+                    val movieBundle = DiabloBundle(displayTitle, false, rankedResults)
+                    found += newMovieSearchResponse(
+                        name = displayTitle,
+                        url = movieBundle.encode(),
+                        type = TvType.Movie,
+                        fix = false
+                    ) {
+                        this.quality = qualityFromRelease(rankedResults.first().title)
+                    }
                 }
             }
 
@@ -567,6 +575,9 @@ private class DiabloTorrentApi : TmdbProvider() {
     }
 
     override suspend fun load(url: String) = withContext(Dispatchers.IO) {
+        if (!url.startsWith("diablo-bundle://") && !url.startsWith("diablo://") && !url.startsWith("diablo-episode://")) {
+            return@withContext super.load(url)
+        }
         if (url.startsWith("diablo-episode://")) {
             throw IllegalArgumentException("Select the series first, then open an episode")
         }
@@ -778,7 +789,8 @@ private class DiabloTorrentApi : TmdbProvider() {
     }
 
     private suspend fun resolveSearchBundle(query: String, displayTitle: String, series: Boolean): DiabloBundle? {
-        val responses = runCatching { search(query) }.getOrElse {
+        val hintedQuery = (if (series) "__series__:" else "__movie__:") + query
+        val responses = runCatching { search(hintedQuery) }.getOrElse {
             Log.w(TAG, "IMDb/title search failed: ${it.javaClass.simpleName}")
             emptyList()
         }
