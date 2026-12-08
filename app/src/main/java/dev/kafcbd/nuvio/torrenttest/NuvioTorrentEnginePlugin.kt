@@ -106,12 +106,14 @@ private data class DiabloResult(
     val nfoHeight: Int? = null,
     val nfoVideoMbps: Double? = null,
     val nfoOverallMbps: Double? = null,
-    val nfoCodec: String? = null
+    val nfoCodec: String? = null,
+    val nfoAudioTracks: String? = null,
+    val nfoSubtitleTracks: String? = null
 ) {
     fun mediaInfo(): MediaInfo? {
         if (nfoWidth == null && nfoHeight == null && nfoVideoMbps == null &&
             nfoOverallMbps == null && nfoCodec == null) return null
-        return MediaInfo(nfoWidth, nfoHeight, nfoVideoMbps, nfoOverallMbps, nfoCodec)
+        return MediaInfo(nfoWidth, nfoHeight, nfoVideoMbps, nfoOverallMbps, nfoCodec, nfoAudioTracks, nfoSubtitleTracks)
     }
 
     fun withMediaInfo(info: MediaInfo?): DiabloResult = copy(
@@ -119,7 +121,9 @@ private data class DiabloResult(
         nfoHeight = info?.height,
         nfoVideoMbps = info?.videoBitrateMbps,
         nfoOverallMbps = info?.overallBitrateMbps,
-        nfoCodec = info?.videoCodec
+        nfoCodec = info?.videoCodec,
+        nfoAudioTracks = info?.audioTracks,
+        nfoSubtitleTracks = info?.subtitleTracks
     )
 
     fun toJson(): JSONObject = JSONObject()
@@ -134,6 +138,8 @@ private data class DiabloResult(
         .put("nfoVideoMbps", nfoVideoMbps ?: JSONObject.NULL)
         .put("nfoOverallMbps", nfoOverallMbps ?: JSONObject.NULL)
         .put("nfoCodec", nfoCodec ?: "")
+        .put("nfoAudioTracks", nfoAudioTracks ?: "")
+        .put("nfoSubtitleTracks", nfoSubtitleTracks ?: "")
 
     companion object {
         fun fromJson(json: JSONObject): DiabloResult {
@@ -154,7 +160,9 @@ private data class DiabloResult(
                 nfoHeight = json.optInt("nfoHeight").takeIf { json.has("nfoHeight") && !json.isNull("nfoHeight") && it > 0 },
                 nfoVideoMbps = json.optDouble("nfoVideoMbps").takeIf { json.has("nfoVideoMbps") && !json.isNull("nfoVideoMbps") },
                 nfoOverallMbps = json.optDouble("nfoOverallMbps").takeIf { json.has("nfoOverallMbps") && !json.isNull("nfoOverallMbps") },
-                nfoCodec = json.optString("nfoCodec").takeIf { it.isNotBlank() }
+                nfoCodec = json.optString("nfoCodec").takeIf { it.isNotBlank() },
+                nfoAudioTracks = json.optString("nfoAudioTracks").takeIf { it.isNotBlank() },
+                nfoSubtitleTracks = json.optString("nfoSubtitleTracks").takeIf { it.isNotBlank() }
             )
         }
     }
@@ -265,14 +273,19 @@ internal data class MediaInfo(
     val height: Int?,
     val videoBitrateMbps: Double?,
     val overallBitrateMbps: Double?,
-    val videoCodec: String?
+    val videoCodec: String?,
+    val audioTracks: String? = null,
+    val subtitleTracks: String? = null
 ) {
     val above1080p: Boolean get() = (width ?: 0) > 1920 || (height ?: 0) > 1080
     fun label(): String {
         val resolution = if (width != null && height != null) "${width}x${height}" else null
         val rate = videoBitrateMbps ?: overallBitrateMbps
         val rateText = rate?.let { String.format(java.util.Locale.US, "%.1f Mbps", it) }
-        return listOfNotNull(resolution, rateText, videoCodec).joinToString(" · ")
+        return listOfNotNull(resolution, rateText, videoCodec,
+            audioTracks?.let { "Audio: $it" },
+            subtitleTracks?.let { "Felirat: $it" }
+        ).joinToString(" · ")
     }
 
     companion object {
@@ -417,8 +430,34 @@ internal data class MediaInfo(
                 parseRate(it.groupValues[1], it.groupValues[2])
             }
 
-            if (width == null && height == null && videoRate == null && overallRate == null && codec == null) return null
-            return MediaInfo(width, height, videoRate, overallRate, codec)
+            fun trackSummary(start: Regex, end: Regex): String? {
+                val startIndex = lines.indexOfFirst { start.matches(it.trim()) }
+                if (startIndex < 0) return null
+                val endIndex = (startIndex + 1 until lines.size).firstOrNull { end.matches(lines[it].trim()) }
+                    ?: lines.size
+                val values = lines.subList(startIndex + 1, endIndex)
+                    .map { it.trim() }
+                    .filter { line ->
+                        line.isNotBlank() && !line.matches(Regex("[-= ]+")) &&
+                            (line.startsWith("*") ||
+                                Regex("(?i)^(format|format\\s*/\\s*info|codec id|bit rate|bit rate mode|channel\\(s\\)|channel layout|sampling rate|language|title|compression mode|default|forced)\\s*:").containsMatchIn(line))
+                    }
+                    .distinct()
+                    .take(10)
+                return values.joinToString(" / ").take(220).ifBlank { null }
+            }
+            val audioTracks = trackSummary(
+                Regex("(?i)^Audio(?:\\s+#\\d+)?\\s*:?$"),
+                Regex("(?i)^(Text|Subtitle|Subtitles|Chapters?|Menu)(?:\\s+#?\\d+)?\\s*:?$")
+            )
+            val subtitleTracks = trackSummary(
+                Regex("(?i)^(Text|Subtitle|Subtitles)(?:\\s+#\\d+)?\\s*:?$"),
+                Regex("(?i)^(Chapters?|Menu|General)(?:\\s+#?\\d+)?\\s*:?$")
+            )
+
+            if (width == null && height == null && videoRate == null && overallRate == null &&
+                codec == null && audioTracks == null && subtitleTracks == null) return null
+            return MediaInfo(width, height, videoRate, overallRate, codec, audioTracks, subtitleTracks)
         }
     }
 }
