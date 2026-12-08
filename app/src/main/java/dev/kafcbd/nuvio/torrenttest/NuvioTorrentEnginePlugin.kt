@@ -360,9 +360,12 @@ internal data class MediaInfo(
                 lines.subList(videoStart, audioStart)
             } else lines
 
+            val hungarianResolution = firstMatch(Regex("(?i)Felbontás\\s*[:.]\\s*([0-9][0-9 ]{2,})\\s*[x*×]\\s*([0-9][0-9 ]{2,})"))
             val dimensionMatch = firstMatch(Regex("(?i)\\b(\\d{3,4})\\s*[x*×]\\s*(\\d{3,4})\\b"))
-            var width = dimensionMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-            var height = dimensionMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+            var width = hungarianResolution?.groupValues?.getOrNull(1)?.replace(" ", "")?.toIntOrNull()
+                ?: dimensionMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+            var height = hungarianResolution?.groupValues?.getOrNull(2)?.replace(" ", "")?.toIntOrNull()
+                ?: dimensionMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
 
             if (width == null || height == null) {
                 val widthValue = firstMatch(Regex("(?i)\\bWidth\\s*:\\s*([0-9, ]+)"), mediaInfoVideoLines)
@@ -402,8 +405,12 @@ internal data class MediaInfo(
                 ?.groupValues?.getOrNull(1)
             val codec = normalizeCodec(explicitCodec ?: bdCodec ?: fallbackCodec)
 
+            val videoFormatRateLine = firstMatch(
+                Regex("(?i)^\\s*Video\\s+Format\\s*[:.]\\s*.*?~?\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
+            )
             val customRateLine = firstMatch(
-                Regex("(?i)^(?:Video\\s*)?Bit\\s*rate[ ._:-]*\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
+                Regex("(?i)^(?:Video\\s*)?Bit\\s*rate[ ._:-]*\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b"),
+                mediaInfoVideoLines
             )
             val legacyRateLine = firstMatch(
                 Regex("(?i)^Ennyi\\s+fem\\s+kellett\\s*[:.]\\s*([0-9][0-9 ,.]*?)\\s*(kbps|kbit/s|kb/s|mbps|mbit/s|mb/s)\\b")
@@ -416,6 +423,7 @@ internal data class MediaInfo(
                 Regex("(?i)\\b([0-9][0-9,.]*)\\s*(kbps|mbps)\\b").find(it)
             }
             val videoRate = when {
+                videoFormatRateLine != null -> parseRate(videoFormatRateLine.groupValues[1], videoFormatRateLine.groupValues[2])
                 customRateLine != null -> parseRate(customRateLine.groupValues[1], customRateLine.groupValues[2])
                 legacyRateLine != null -> parseRate(legacyRateLine.groupValues[1], legacyRateLine.groupValues[2])
                 mediaInfoRateLine != null -> parseRate(mediaInfoRateLine.groupValues[1], mediaInfoRateLine.groupValues[2])
@@ -641,18 +649,16 @@ private class DiabloTorrentApi : TmdbProvider() {
                     isVideoFile(file.path) && !isAbove1080p(file.path) && !isSampleFile(file.path)
                 }
                 val releaseEpisode = parseEpisodeNumber(result.title)
+                val seasonRange = parseSeasonRange(result.title)
                 val releaseSeason = parseSeasonNumber(result.title)
                 val looksLikeSeasonPack = candidates.size > 1 &&
-                    (Regex("(?i)\\b(complete|full|season|series)\\b").containsMatchIn(result.title) || releaseSeason != null)
-                if (releaseEpisode == null && releaseSeason == null && !looksLikeSeasonPack &&
-                    candidates.none { parseEpisodeNumber(it.path) != null }) {
-                    continue
-                }
-                val seasonFallback = releaseSeason ?: releaseEpisode?.season ?: 1
+                    (seasonRange != null || Regex("(?i)\\b(complete|full|season|series)\\b").containsMatchIn(result.title) || releaseSeason != null)
+                if (releaseEpisode == null && releaseSeason == null && seasonRange == null && !looksLikeSeasonPack &&
+                    candidates.none { parseEpisodeNumber(it.path) != null }) continue
+                val seasonFallback = releaseSeason ?: releaseEpisode?.season ?: seasonRange?.first ?: 1
                 candidates.forEachIndexed { index, file ->
-                    val number = parseEpisodeNumber(file.path)
-                        ?: releaseEpisode
-                        ?: EpisodeNumber(seasonFallback, index + 1)
+                    val number = parseEpisodeNumber(file.path) ?: releaseEpisode ?: EpisodeNumber(seasonFallback, index + 1)
+                    if (seasonRange != null && number.season !in seasonRange.first..seasonRange.last) return@forEachIndexed
                     val key = number.season to number.episode
                     grouped.getOrPut(key) { mutableListOf() } += EpisodeCandidate(
                         result = result,
@@ -715,6 +721,9 @@ private class DiabloTorrentApi : TmdbProvider() {
             val title = metadata.optString("movieName").ifBlank { metadata.optString("title") }
             val season = metadata.optInt("season", -1).takeIf { it >= 0 }
             val requestedEpisode = metadata.optInt("episode", -1).takeIf { it >= 0 }
+            val tmdbId = metadata.optString("tmdbID")
+            Log.i(TAG, "TmdbLink metadata fields: movieName=" + title.take(120) + ", imdbID=" + (imdbId ?: "") +
+                ", tmdbID=" + tmdbId.take(40) + ", season=" + season + ", episode=" + requestedEpisode)
             val isSeriesEpisode = season != null && requestedEpisode != null
 
             // IMDb lookup is primary for movies and series. Search by title only if
@@ -830,10 +839,12 @@ private class DiabloTorrentApi : TmdbProvider() {
 
     private suspend fun resolveSearchBundle(query: String, displayTitle: String, series: Boolean): DiabloBundle? {
         val hintedQuery = (if (series) "__series__:" else "__movie__:") + query
+        Log.i(TAG, "DiabloTorrent query=" + query + ", series=" + series)
         val responses = runCatching { search(hintedQuery) }.getOrElse {
             Log.w(TAG, "IMDb/title search failed: ${it.javaClass.simpleName}")
             emptyList()
         }
+        Log.i(TAG, "DiabloTorrent raw search rows=" + responses.size + " query=" + query)
         val response = responses.firstOrNull { if (series) it.type == TvType.TvSeries else it.type == TvType.Movie }
             ?: responses.firstOrNull()
             ?: return null
@@ -857,8 +868,10 @@ private class DiabloTorrentApi : TmdbProvider() {
                 if (files.isEmpty()) continue
                 val releaseEpisode = parseEpisodeNumber(result.title)
                 val releaseSeason = parseSeasonNumber(result.title)
+                val seasonRange = parseSeasonRange(result.title)
                 val isPack = releaseEpisode == null &&
-                    (releaseSeason == season || Regex("(?i)\\b(complete|full|season|series)\\b").containsMatchIn(result.title))
+                    (releaseSeason == season || seasonRange?.let { season in it.first..it.last } == true ||
+                        Regex("(?i)\\b(complete|full|season|series)\\b").containsMatchIn(result.title))
                 val exactFiles = files.filter { parseEpisodeNumber(it.path) == EpisodeNumber(season, episodeNumber) }
                 when {
                     exactFiles.isNotEmpty() -> exactFiles.forEach { file ->
@@ -879,6 +892,7 @@ private class DiabloTorrentApi : TmdbProvider() {
             }
         }
         val distinct = selected.distinctBy { it.result.downloadPath to it.filePath }
+        Log.i(TAG, "Episode filter S%02dE%02d raw=" .format(season, episodeNumber) + results.size + ", matched=" + distinct.size)
         return distinct.takeIf { it.isNotEmpty() }?.let { EpisodeSelection(it, title, season, episodeNumber) }
     }
 
@@ -1110,6 +1124,22 @@ private class DiabloTorrentApi : TmdbProvider() {
         }
         Regex("(?i)\\b(\\d{1,2})\\.?\\s*évad\\s*(\\d{1,3})\\.?\\s*rész\\b").find(value)?.let {
             return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
+        return null
+    }
+
+    private fun parseSeasonRange(value: String): IntRange? {
+        val normalized = value.replace('–', '-').replace('—', '-')
+        val patterns = listOf(
+            Regex("(?i)\\bS(\\d{1,2})\\s*-\\s*S?(\\d{1,2})\\b"),
+            Regex("(?i)\\b(\\d{1,2})\\s*-\\s*(\\d{1,2})\\.?\\s*évad\\b"),
+            Regex("(?i)\\b(\\d{1,2})\\s*-\\s*(\\d{1,2})\\b(?=.*(?:complete|season|series|évad))")
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(normalized) ?: continue
+            val start = match.groupValues[1].toIntOrNull() ?: continue
+            val end = match.groupValues[2].toIntOrNull() ?: continue
+            if (start in 1..99 && end in start..99) return start..end
         }
         return null
     }
