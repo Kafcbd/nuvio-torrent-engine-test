@@ -3,7 +3,7 @@ package dev.kafcbd.nuvio.torrenttest
 import android.content.Context
 import android.util.Base64
 import android.util.Log
-import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.metaproviders.TmdbProvider
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.getQualityFromString
@@ -425,10 +425,11 @@ internal data class MediaInfo(
 
 private data class EpisodeNumber(val season: Int, val episode: Int)
 
-private class DiabloTorrentApi : MainAPI() {
+private class DiabloTorrentApi : TmdbProvider() {
     override var name = "DiabloTorrent"
     override var mainUrl = "https://diablotorrent.net"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+    override val useMetaLoadResponse = true
 
     override suspend fun search(query: String): List<SearchResponse> = withContext(Dispatchers.IO) {
         val rawQuery = query.trim().take(200)
@@ -647,11 +648,43 @@ private class DiabloTorrentApi : MainAPI() {
         subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
         callback: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        val episode = if (data.startsWith("diablo-episode://")) EpisodeSelection.decode(data) else null
-        val results = if (episode != null) {
-            episode.candidates.map { it.result }.distinctBy { it.downloadPath }
+        // Nuvio 1.2.0-beta.5 passes TmdbLink JSON to loadLinks for TmdbProvider
+        // extensions. It contains IMDb/TMDB IDs and the exact requested episode.
+        var episode: EpisodeSelection? = null
+        val results: List<DiabloResult>
+        if (data.startsWith("diablo-episode://")) {
+            episode = EpisodeSelection.decode(data)
+            results = episode!!.candidates.map { it.result }.distinctBy { it.downloadPath }
+        } else if (data.startsWith("diablo-bundle://") || data.startsWith("diablo://")) {
+            results = DiabloBundle.decode(data).results.distinctBy { it.downloadPath }
         } else {
-            DiabloBundle.decode(data).results.distinctBy { it.downloadPath }
+            val metadata = runCatching { JSONObject(data) }.getOrNull()
+                ?: throw IllegalArgumentException("Unsupported Nuvio loadLinks metadata")
+            val imdbId = metadata.optString("imdbID").takeIf { Regex("(?i)^tt\\d{5,12}$").matches(it) }
+            val title = metadata.optString("movieName").ifBlank { metadata.optString("title") }
+            val season = metadata.optInt("season", -1).takeIf { it >= 0 }
+            val requestedEpisode = metadata.optInt("episode", -1).takeIf { it >= 0 }
+            val isSeriesEpisode = season != null && requestedEpisode != null
+
+            // IMDb lookup is primary for movies and series. Search by title only if
+            // IMDb is missing or returns no usable result rows.
+            var bundle = if (imdbId != null) resolveSearchBundle(imdbId, title, isSeriesEpisode) else null
+            if (bundle == null && title.isNotBlank()) bundle = resolveSearchBundle(title, title, isSeriesEpisode)
+            if (bundle == null || bundle.results.isEmpty()) {
+                Log.w(TAG, "TMDB lookup produced no DiabloTorrent results; imdbPresent=${imdbId != null}")
+                return@withContext false
+            }
+
+            if (isSeriesEpisode) {
+                episode = resolveEpisodeSelection(title.ifBlank { bundle.queryTitle }, bundle.results, season!!, requestedEpisode!!)
+                if (episode == null) {
+                    Log.i(TAG, "No torrent files matched requested S%02dE%02d".format(season, requestedEpisode))
+                    return@withContext false
+                }
+                results = episode!!.candidates.map { it.result }.distinctBy { it.downloadPath }
+            } else {
+                results = bundle.results.distinctBy { it.downloadPath }
+            }
         }
         if (results.isEmpty()) return@withContext false
 
@@ -742,6 +775,59 @@ private class DiabloTorrentApi : MainAPI() {
 
         Log.i(TAG, "Published ${published} manually selectable DiabloTorrent source(s)")
         published > 0
+    }
+
+    private suspend fun resolveSearchBundle(query: String, displayTitle: String, series: Boolean): DiabloBundle? {
+        val responses = runCatching { search(query) }.getOrElse {
+            Log.w(TAG, "IMDb/title search failed: ${it.javaClass.simpleName}")
+            emptyList()
+        }
+        val response = responses.firstOrNull { if (series) it.type == TvType.TvSeries else it.type == TvType.Movie }
+            ?: responses.firstOrNull()
+            ?: return null
+        return runCatching { DiabloBundle.decode(response.url).copy(queryTitle = displayTitle, series = series) }.getOrNull()
+    }
+
+    private suspend fun resolveEpisodeSelection(
+        title: String,
+        results: List<DiabloResult>,
+        season: Int,
+        episodeNumber: Int
+    ): EpisodeSelection? {
+        val torrentBytesByPath = downloadTorrents(results)
+        val selected = mutableListOf<EpisodeCandidate>()
+        for (result in results) {
+            try {
+                val bytes = torrentBytesByPath[result.downloadPath] ?: continue
+                val files = TorrentPreflight.inspect(bytes).files
+                    .filter { isVideoFile(it.path) && !isSampleFile(it.path) && !isAbove1080p(it.path) }
+                    .sortedBy { it.path.lowercase() }
+                if (files.isEmpty()) continue
+                val releaseEpisode = parseEpisodeNumber(result.title)
+                val releaseSeason = parseSeasonNumber(result.title)
+                val isPack = releaseEpisode == null &&
+                    (releaseSeason == season || Regex("(?i)\\b(complete|full|season|series)\\b").containsMatchIn(result.title))
+                val exactFiles = files.filter { parseEpisodeNumber(it.path) == EpisodeNumber(season, episodeNumber) }
+                when {
+                    exactFiles.isNotEmpty() -> exactFiles.forEach { file ->
+                        selected += EpisodeCandidate(result, file.path, qualityLabel(result.title + " " + file.path))
+                    }
+                    releaseEpisode == EpisodeNumber(season, episodeNumber) -> files.maxByOrNull { it.size }?.let { file ->
+                        selected += EpisodeCandidate(result, file.path, qualityLabel(result.title + " " + file.path))
+                    }
+                    isPack -> {
+                        // Last resort for season packs whose filenames contain no episode marker.
+                        files.filter { parseEpisodeNumber(it.path) == null }.getOrNull(episodeNumber - 1)?.let { file ->
+                            selected += EpisodeCandidate(result, file.path, qualityLabel(result.title + " " + file.path))
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Skipping unreadable episode candidate: ${error.javaClass.simpleName}")
+            }
+        }
+        val distinct = selected.distinctBy { it.result.downloadPath to it.filePath }
+        return distinct.takeIf { it.isNotEmpty() }?.let { EpisodeSelection(it, title, season, episodeNumber) }
     }
 
     /**
@@ -970,6 +1056,9 @@ private class DiabloTorrentApi : MainAPI() {
         Regex("(?i)season[ ._-]*(\\d{1,2}).{0,12}episode[ ._-]*(\\d{1,3})").find(value)?.let {
             return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
         }
+        Regex("(?i)\\b(\\d{1,2})\\.?\\s*évad\\s*(\\d{1,3})\\.?\\s*rész\\b").find(value)?.let {
+            return EpisodeNumber(it.groupValues[1].toInt(), it.groupValues[2].toInt())
+        }
         return null
     }
 
@@ -978,6 +1067,9 @@ private class DiabloTorrentApi : MainAPI() {
             return it.groupValues[1].toIntOrNull()
         }
         Regex("(?i)\\bseason[ ._-]*(\\d{1,2})\\b").find(value)?.let {
+            return it.groupValues[1].toIntOrNull()
+        }
+        Regex("(?i)\\b(\\d{1,2})\\.?\\s*évad\\b").find(value)?.let {
             return it.groupValues[1].toIntOrNull()
         }
         return null
