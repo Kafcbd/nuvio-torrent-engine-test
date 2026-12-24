@@ -31,7 +31,7 @@ dependencies {
     compileOnly("com.github.recloudstream.cloudstream:library:v4.7.0")
     compileOnly(project(":host-api-stubs"))
     compileOnly(files("libs/lib-nuvio-engine-android-0.1.6.aar"))
-    testImplementation(files("libs/lib-nuvio-engine-android-0.1.6.aar"))
+    testImplementation(files("libs/nuvio-engine-classes.jar"))
 
     testImplementation(kotlin("stdlib"))
     testImplementation("junit:junit:4.13.2")
