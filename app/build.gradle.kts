@@ -33,6 +33,7 @@ dependencies {
     compileOnly(files("libs/lib-nuvio-engine-android-0.1.6.aar"))
     testImplementation(files("libs/nuvio-engine-classes.jar"))
 
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation(kotlin("stdlib"))
     testImplementation("junit:junit:4.13.2")
 }
