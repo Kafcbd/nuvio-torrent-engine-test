@@ -50,6 +50,8 @@ jobs:
           test -s app/libs/lib-nuvio-engine-android-0.1.6.aar
           echo '--- Engine prepareStream ABI ---'
           unzip -p app/libs/lib-nuvio-engine-android-0.1.6.aar classes.jar > "$RUNNER_TEMP/engine-classes.jar"
+          unzip -p app/libs/lib-nuvio-engine-android-0.1.6.aar classes.jar > app/libs/nuvio-engine-classes.jar
+          test -s app/libs/nuvio-engine-classes.jar
           for class in com.nuvio.engine.NuvioEngine com.nuvio.engine.NuvioEngineConfig com.nuvio.engine.NuvioStream com.nuvio.engine.NuvioTorrentFile com.nuvio.engine.NuvioTorrentProfile com.nuvio.engine.NuvioStorageMode com.nuvio.engine.NuvioUploadMode; do
             echo "--- $class ABI ---"
             javap -classpath "$RUNNER_TEMP/engine-classes.jar" -p -s "$class" || true
