@@ -41,6 +41,8 @@ jobs:
             "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.10/app/libs/lib-nuvio-engine-android-0.1.6.aar" \
             --output app/libs/lib-nuvio-engine-android-0.1.6.aar
           test -s app/libs/lib-nuvio-engine-android-0.1.6.aar
+          unzip -p app/libs/lib-nuvio-engine-android-0.1.6.aar classes.jar > app/libs/nuvio-engine-classes.jar
+          test -s app/libs/nuvio-engine-classes.jar
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
