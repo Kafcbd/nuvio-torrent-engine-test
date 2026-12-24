@@ -1,0 +1,40 @@
+name: Nuvio Engine ABI compatibility
+
+on:
+  push:
+    branches: [feature/diablotorrent-mobile-plugin]
+    paths:
+      - '.github/workflows/engine-abi-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-engine-abi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and inspect the exact host engine AARs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nuvio-engine-abi"
+          inspect() {
+            local host_version="$1"
+            local engine_version="$2"
+            local aar="$RUNNER_TEMP/nuvio-engine-abi/engine-$engine_version.aar"
+            local jar="$RUNNER_TEMP/nuvio-engine-abi/engine-$engine_version-classes.jar"
+            local base="https://raw.githubusercontent.com/NuvioMedia/NuvioTV/$host_version/app/libs/lib-nuvio-engine-android-$engine_version.aar"
+            echo "===== Nuvio $host_version / engine $engine_version ====="
+            curl --fail --location --silent --show-error "$base" --output "$aar"
+            echo "AAR SHA-256: $(sha256sum "$aar" | cut -d' ' -f1)"
+            unzip -p "$aar" classes.jar > "$jar"
+            echo "--- NuvioEngine prepareStream JVM methods ---"
+            javap -classpath "$jar" -p -s com.nuvio.engine.NuvioEngine | awk '/prepareStream/{show=1;left=3} show{print;left--} left==0{show=0}'
+            echo "--- NuvioEngine Kotlin metadata / method listing ---"
+            javap -classpath "$jar" -p com.nuvio.engine.NuvioEngine | grep -E 'prepareStream|addTorrent|files\(' || true
+          }
+          inspect "1.1.0-beta.10" "0.1.6"
+          inspect "1.2.0-beta.5" "0.1.7"
+          inspect "1.2.0-beta.9" "0.1.9"
