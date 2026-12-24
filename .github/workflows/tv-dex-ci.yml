@@ -34,12 +34,12 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
-      - name: Download the exact Nuvio 1.2.0-beta.5 engine AAR
+      - name: Download the oldest supported Nuvio 1.1.0-beta.10 engine AAR
         run: |
           mkdir -p app/libs
           curl --fail --location --silent --show-error \
-            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.2.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
-            --output app/libs/lib-nuvio-engine-android-0.1.7.aar
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.10/app/libs/lib-nuvio-engine-android-0.1.6.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.6.aar
           test -s app/libs/lib-nuvio-engine-android-0.1.7.aar
       - uses: gradle/actions/setup-gradle@v4
         with:
