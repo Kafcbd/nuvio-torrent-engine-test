@@ -50,7 +50,10 @@ jobs:
           test -s app/libs/lib-nuvio-engine-android-0.1.6.aar
           echo '--- Engine prepareStream ABI ---'
           unzip -p app/libs/lib-nuvio-engine-android-0.1.6.aar classes.jar > "$RUNNER_TEMP/engine-classes.jar"
-          javap -classpath "$RUNNER_TEMP/engine-classes.jar" -p -s com.nuvio.engine.NuvioEngine | awk '/prepareStream/{show=1;left=3} show{print;left--} left==0{show=0}'
+          for class in com.nuvio.engine.NuvioEngine com.nuvio.engine.NuvioEngineConfig com.nuvio.engine.NuvioStream com.nuvio.engine.NuvioTorrentFile com.nuvio.engine.NuvioTorrentProfile com.nuvio.engine.NuvioStorageMode com.nuvio.engine.NuvioUploadMode; do
+            echo "--- $class ABI ---"
+            javap -classpath "$RUNNER_TEMP/engine-classes.jar" -p -s "$class" || true
+          done
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
