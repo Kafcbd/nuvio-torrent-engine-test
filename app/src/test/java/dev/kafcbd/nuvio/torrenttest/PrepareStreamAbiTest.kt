@@ -2,12 +2,16 @@ package dev.kafcbd.nuvio.torrenttest
 
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
+import com.nuvio.engine.NuvioStream
 import java.io.File
 import java.nio.file.Files
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class PrepareStreamAbiTest {
@@ -40,13 +44,40 @@ class PrepareStreamAbiTest {
             assertEquals("Unexpected host engine ABI", expected, parameters.size)
         }
     }
+
+    @Test
+    fun prepareStreamDefaultBridgeInvocationUsesCompatibleArgumentLayout() {
+        val bridge = NuvioEngine::class.java.declaredMethods.single {
+            it.name == "prepareStream\$default" && Modifier.isStatic(it.modifiers)
+        }
+        val continuation = object : Continuation<NuvioStream> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(result: Result<NuvioStream>) = Unit
+        }
+        val arguments: Array<Any?> = if (bridge.parameterCount == 8) {
+            arrayOf(null, "abi-probe", 0, "probe.mkv", 0L, continuation, 1 shl 3, null)
+        } else {
+            arrayOf(null, "abi-probe", 0, "probe.mkv", 0L, null, continuation, (1 shl 3) or (1 shl 4), null)
+        }
+
+        try {
+            bridge.invoke(null, *arguments)
+            fail("A null engine receiver must fail before native work begins")
+        } catch (error: InvocationTargetException) {
+            assertTrue(
+                "Expected receiver failure, got ${error.targetException}",
+                error.targetException is NullPointerException
+            )
+        }
+    }
+
     @Test
     fun engineConfigFactoryMatchesSupportedHostAbi() {
         val temp = Files.createTempDirectory("nuvio-engine-config-test").toFile()
         val dataDir = File(temp, "data").apply { mkdirs() }
         val cacheDir = File(temp, "cache").apply { mkdirs() }
         try {
-            val owner = Class.forName("dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePluginKt")
+            val owner = Class.forName("dev.kafcbd.nuvio.torrenttest.EngineConfigCompatKt")
             val factory = owner.getDeclaredMethod(
                 "createEngineConfigCompat",
                 File::class.java,
