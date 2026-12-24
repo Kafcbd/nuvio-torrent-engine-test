@@ -34,12 +34,12 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Download Nuvio engine AAR matching app/build.gradle.kts (0.1.7)
+      - name: Download oldest supported Nuvio engine AAR matching app/build.gradle.kts (0.1.6)
         run: |
           mkdir -p app/libs
           curl --fail --location --silent --show-error \
-            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.2.0-beta.5/app/libs/lib-nuvio-engine-android-0.1.7.aar" \
-            --output app/libs/lib-nuvio-engine-android-0.1.7.aar
+            "https://raw.githubusercontent.com/NuvioMedia/NuvioTV/1.1.0-beta.10/app/libs/lib-nuvio-engine-android-0.1.6.aar" \
+            --output app/libs/lib-nuvio-engine-android-0.1.6.aar
           test -s app/libs/lib-nuvio-engine-android-0.1.7.aar
 
       - uses: gradle/actions/setup-gradle@v4
@@ -61,10 +61,13 @@ jobs:
           with zipfile.ZipFile(apk) as source:
               dex = source.read("classes.dex")
 
+          published_manifest = json.loads(Path("tv-manifest.json").read_text())
+          if not published_manifest or published_manifest[0].get("name") != "DiabloTorrent":
+              raise SystemExit("tv-manifest.json does not describe the DiabloTorrent plugin")
           manifest = {
-              "name": "Nuvio Torrent Engine Test",
+              "name": "DiabloTorrent",
               "pluginClassName": "dev.kafcbd.nuvio.torrenttest.NuvioTorrentEnginePlugin",
-              "version": 13,
+              "version": int(published_manifest[0]["version"]),
               "requiresResources": False
           }
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target:
