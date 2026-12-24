@@ -11,7 +11,7 @@ import java.io.File
  * adds those fields. Invoke the Kotlin synthetic default constructor so
  * omitted settings retain each host version's own defaults.
  */
-private fun createEngineConfigCompat(dataDir: File, cacheDir: File): NuvioEngineConfig {
+fun createEngineConfigCompat(dataDir: File, cacheDir: File): NuvioEngineConfig {
     val configClass = NuvioEngineConfig::class.java
     val constructor = configClass.declaredConstructors.singleOrNull { candidate ->
         val types = candidate.parameterTypes
