@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.nuvio.engine.NuvioEngine
+import com.nuvio.engine.NuvioStream
 import com.nuvio.engine.NuvioEngineConfig
 import com.nuvio.engine.NuvioTorrentProfile
 import com.nuvio.engine.NuvioStorageMode
@@ -28,11 +29,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Modifier
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.suspendCoroutine
 
 private const val TAG = "DiabloTorrentNuvio"
 private const val API_BASE = "https://tv-git-feature-diablotorrent-api-kd-ef8e.vercel.app/api/diablotorrent"
@@ -95,6 +100,48 @@ private object EngineHolder {
     }
 }
 
+
+/**
+ * Invoke the host-provided suspend bridge without statically linking its ABI.
+ * Nuvio engine 0.1.6/0.1.7 use the 8-argument bridge; 0.1.9 adds
+ * NuvioStreamMode and therefore exposes the 9-argument bridge.
+ */
+private suspend fun prepareStreamCompat(
+    engine: NuvioEngine,
+    torrentId: String,
+    fileIndex: Int,
+    filenameHint: String
+): NuvioStream = suspendCoroutine { continuation ->
+    try {
+        val bridge = NuvioEngine::class.java.declaredMethods.singleOrNull { method ->
+            method.name == "prepareStream\$default" &&
+                Modifier.isStatic(method.modifiers) && method.parameterCount in 8..9
+        } ?: throw NoSuchMethodException("Unsupported NuvioEngine prepareStream ABI")
+
+        bridge.isAccessible = true
+        val arguments: Array<Any?> = when (bridge.parameterCount) {
+            8 -> arrayOf(
+                engine, torrentId, fileIndex, filenameHint, 0L, continuation, 1 shl 3, null
+            )
+            9 -> arrayOf(
+                engine, torrentId, fileIndex, filenameHint, 0L, null, continuation,
+                (1 shl 3) or (1 shl 4), null
+            )
+            else -> throw NoSuchMethodException("Unsupported NuvioEngine prepareStream bridge arity")
+        }
+
+        val result = bridge.invoke(null, *arguments)
+        if (result !== COROUTINE_SUSPENDED) {
+            val stream = result as? NuvioStream
+                ?: throw IllegalStateException("NuvioEngine prepareStream returned an unexpected value")
+            continuation.resumeWith(Result.success(stream))
+        }
+    } catch (error: InvocationTargetException) {
+        continuation.resumeWith(Result.failure(error.targetException))
+    } catch (error: Throwable) {
+        continuation.resumeWith(Result.failure(error))
+    }
+}
 private data class DiabloResult(
     val title: String,
     val downloadPath: String,
@@ -795,7 +842,8 @@ private class DiabloTorrentApi : TmdbProvider() {
 
                 stage = "stream-prepare"
                 val stream = withTimeout(60_000) {
-                    engine.prepareStream(
+                    prepareStreamCompat(
+                        engine = engine,
                         torrentId = torrentId,
                         fileIndex = video.index,
                         filenameHint = video.path.substringAfterLast('/')
