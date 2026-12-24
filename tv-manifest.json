@@ -2,8 +2,8 @@
   {
     "name": "DiabloTorrent",
     "internalName": "DiabloTorrent",
-    "description": "Uses Nuvio TMDB metadata and IMDb IDs as the primary DiabloTorrent lookup for movies and series, falls back to title search, resolves exact requested season/episode files from individual releases and season packs, preserves NFO metadata, and excludes only NFO-confirmed resolutions above 1080p.",
-    "version": 13,
+    "description": "Supports Nuvio 1.1.0-beta.10 and 1.2.0-beta.9 engine ABIs through runtime-compatible prepareStream dispatch. Uses Nuvio TMDB metadata and IMDb IDs as the primary DiabloTorrent lookup for movies and series, falls back to title search, resolves exact requested season/episode files from individual releases and season packs, preserves NFO metadata, and excludes only NFO-confirmed resolutions above 1080p.",
+    "version": 14,
     "apiVersion": 1,
     "status": 1,
     "authors": [
